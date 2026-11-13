@@ -224,3 +224,41 @@ fn hostile_tracks_are_refused_typed() {
     assert_eq!(stabilize(&l, &track, TIMING, pos, 3, 0).unwrap_err(), TrackApplyError::Parameter, "reference frame not analysed");
     assert_eq!(TrackApplyError::TickOverflow.code(), "track_apply_tick_overflow");
 }
+
+/// [STU-MOT-020b] (lane SMB-MOTION-IMPLIED-VALUES-1): a stream the track creates seeds nothing from its first key,
+/// so disabling the keys returns the layer's prior value. A missing anchor or position keeps its implied value
+/// (`static_implied`: the stored static value only fills the record and the stream goes with its last key); a
+/// missing rotation or scale starts at the renderer's default (0 degrees, 100 %), the value the layer had.
+#[test]
+fn created_streams_keep_the_layers_prior_value_never_the_first_key() {
+    let (_, _, track) = two_point_track();
+    let all = TrackAxes { position: true, rotation: true, scale: true };
+    // Folio's rule (composition.rs validate_stream): static_implied only on a keyed anchor or position.
+    let folio_ok = |l: &StudioCompositionLayer| {
+        l.streams.iter().all(|s| !s.static_implied || (matches!(s.property, StudioLayerProperty::Anchor | StudioLayerProperty::Position) && !s.keyframes.is_empty()))
+    };
+    let applied = apply_track(&layer(vec![]), &track, TIMING, all, [5.0, -5.0], 10.0, [50.0, 50.0]).unwrap();
+    let stabilized = stabilize(&layer(vec![]), &track, TIMING, all, 0, 0).unwrap();
+    for (name, out, implied) in [("apply", &applied, &[StudioLayerProperty::Position][..]), ("stabilize", &stabilized, &[StudioLayerProperty::Anchor, StudioLayerProperty::Position][..])] {
+        for p in implied {
+            let s = out.stream(*p).unwrap();
+            assert!(s.static_implied, "{name} {p:?}: the prior value is the implied one");
+            assert_eq!(s.keyframes.len(), 11);
+        }
+        let rot = out.stream(StudioLayerProperty::Rotation).unwrap();
+        assert_eq!((rot.static_value.clone(), rot.static_implied), (vec![0.0], false), "{name}: the prior rotation, not the first key");
+        let scale = out.stream(StudioLayerProperty::Scale).unwrap();
+        assert_eq!((scale.static_value.clone(), scale.static_implied), (vec![100.0, 100.0], false), "{name}: the prior scale, not the first key");
+        assert!(folio_ok(out), "{name}");
+    }
+    // An existing stream keeps its static value and its flag.
+    let kept = |p: StudioLayerProperty, v: Vec<f64>| StudioPropertyStream { property: p, static_value: v, keyframes: vec![], static_implied: false };
+    let target = layer(vec![kept(StudioLayerProperty::Anchor, vec![1.0, 2.0]), kept(StudioLayerProperty::Position, vec![3.0, 4.0]), kept(StudioLayerProperty::Scale, vec![80.0, 90.0]), kept(StudioLayerProperty::Rotation, vec![12.0])]);
+    for out in [apply_track(&target, &track, TIMING, all, [0.0; 2], 0.0, [100.0; 2]).unwrap(), stabilize(&target, &track, TIMING, all, 0, 0).unwrap()] {
+        for (p, v) in [(StudioLayerProperty::Anchor, vec![1.0, 2.0]), (StudioLayerProperty::Position, vec![3.0, 4.0]), (StudioLayerProperty::Scale, vec![80.0, 90.0]), (StudioLayerProperty::Rotation, vec![12.0])] {
+            let s = out.stream(p).unwrap();
+            assert_eq!((s.static_value.clone(), s.static_implied), (v, false), "{p:?}");
+        }
+        assert!(folio_ok(&out));
+    }
+}

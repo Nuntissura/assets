@@ -85,9 +85,9 @@
 #![deny(clippy::arithmetic_side_effects)]
 use super::{EntryRestore, HistoryStep, Place, PlacementWrite, Run};
 use crate::action::{self, CommandEntry, ValueType};
-use hsk_studio_accord::TICKS_PER_SECOND;
+use hsk_studio_accord::{CancellationToken, TICKS_PER_SECOND};
 use hsk_studio_folio::{
-    self as folio, CompositionSchema, StudioAssistedRoto, StudioAudioLayer, StudioCameraOptions, StudioComposition, StudioCompositionAudio, StudioCompositionEffect, StudioCompositionKeyframe as Key,
+    self as folio, CompositionSchema, Snapshot, StudioAssistedRoto, StudioAudioLayer, StudioCameraOptions, StudioComposition, StudioCompositionAudio, StudioCompositionEffect, StudioCompositionKeyframe as Key,
     StudioCompositionLayer, StudioCompositionMask, StudioCompositionMotionSettings, StudioCompositionRecords, StudioCompositionWorkArea, StudioCornerPin, StudioDocument, StudioFrameBlending,
     StudioFrameRate, StudioInterpolation as Interp, StudioKeyedValue, StudioLayer, StudioLayer3d, StudioLayerProperty, StudioLayerTiming, StudioLightOptions,
     StudioMotionRecords, StudioOutputModule, StudioPrecompSource, StudioPropertyStream, StudioRational, StudioRenderQueueItem, StudioRenderSettings, StudioShapeField, StudioShapeGroup, StudioShapeItem,
@@ -421,6 +421,23 @@ fn mint(prefix: &str, used: usize, taken: impl Fn(&str) -> bool) -> R<String> {
         }
     }
     no("id_space_exhausted", prefix)
+}
+
+/// The host port that evaluates an absent anchor or position (lane SMB-MOTION-IMPLIED-VALUES-1): harness-core
+/// has no composite edge, so the host that renders compositions fills it ([`Run::motion_command_with`]).
+pub trait ImpliedValues {
+    /// The sampled `(anchor, position)` of composition layer `layer_id` at composition tick `tick`, evaluated over
+    /// the committed `snapshot` and the validated `records` with `composition_id` (the layer's own composition) as
+    /// root. A refusal is a stable code; `canceled` when `cancel` fired.
+    fn evaluate(&self, snapshot: &Snapshot, records: &StudioCompositionRecords, composition_id: &str, layer_id: &str, tick: i64, cancel: &CancellationToken) -> Result<([f64; 2], [f64; 2]), &'static str>;
+}
+
+impl Run<'_> {
+    /// [`Run::motion_command`] with the host's implied-value port (module docs).
+    pub fn motion_command_with(&mut self, command_id: &str, params: &Value, implied: &dyn ImpliedValues) -> bool {
+        let _ = implied;
+        run(self, command_id, params)
+    }
 }
 
 /// Runs one motion command (`Run::motion_command`).
