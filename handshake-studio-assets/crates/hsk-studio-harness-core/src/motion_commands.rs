@@ -61,11 +61,10 @@
 //! reported `not_recordable` while recording; `set_parent` does not compensate the child's transform
 //! (stated in its result, `transform_compensated: false`); `keyframe.add_at_current`,
 //! `keyframe.toggle_at_current` and `property.enable_animation` declare no value (a sent one is
-//! `parameter_unknown`; [STU-MOT-038]: they key the current evaluated value) and refuse a property
-//! whose current value composite alone knows (`property_default_unknown`: an absent anchor or
-//! position, whose implied value derives from the content);
-//! a copy spans one layer (`copy_spans_layers`); no footage or guide kind; spatial tangents are not
-//! stored (Folio).
+//! `parameter_unknown`; [STU-MOT-038]: they key the current evaluated value); a point of interest absent
+//! from its camera or light is `property_default_unknown` (it has no implied value: it makes the node
+//! two-node); a copy spans one layer (`copy_spans_layers`); no footage or guide kind; spatial tangents are
+//! not stored (Folio).
 //!
 //! Implied static values ([STU-MOT-020b]; lane SMB-FIX-ANIMATION-VALUES-1): `keyframe.set` and
 //! `keyframe.paste` that create a missing anchor or position stream mark it `static_implied` (Folio
@@ -75,6 +74,28 @@
 //! its implied value; `property.read` reports `static_implied: true` and `static_value: null` for it.
 //! `property.set_value` on an absent anchor or position creates an explicit static value. A paste onto
 //! an absent anchor or position whose keys have another dimension is `paste_property_mismatch`.
+//!
+//! Absent streams take their implied value, never the caller's key ([STU-MOT-038], [STU-MOT-020b]; lane
+//! SMB-MOTION-IMPLIED-VALUES-1):
+//! - An absent anchor or position derives from the layer's content, which composite alone knows; harness-core
+//!   has no composite edge, so the host that renders compositions evaluates it through the port
+//!   [`ImpliedValues`] ([`Run::motion_command_with`]; harness-view's Viewer fills it under feature `media`).
+//!   `property.enable_animation`, `keyframe.add_at_current` and the adding `keyframe.toggle_at_current` then
+//!   create a `static_implied` stream keyed at the evaluated value at `time`, so the render does not change
+//!   and the last key going returns the property to its implied value; the port is asked only for an absent
+//!   anchor or position on those three rows, never by `keyframe.set`, `keyframe.paste` or
+//!   `property.set_value`. Refused `property_default_unknown` (nothing changes): every port-less run (the
+//!   default `Run::motion_command`, a viewer-only process drive, native-host `[document]`), an absent position
+//!   while the anchor stream has keys (the position follows the keyed anchor, so one key would freeze it and
+//!   change the render at other ticks), and any port failure (the Viewer's port refuses a layer whose content
+//!   its render-queue reading cannot build, such as a document text or vector layer); a cancel during the
+//!   port is `canceled`; a `time` outside `i64` is `parameter_invalid`.
+//! - A camera or light point of interest is created only by `property.set_value` (the explicit one-node to
+//!   two-node switch); `keyframe.set` and `keyframe.paste` on an absent one are `property_default_unknown`.
+//! - A text animator parameter absent from its animator starts at the value that leaves the character
+//!   unchanged (position `[0, 0]`, scale `[100, 100]`, rotation `0`, opacity `100`, tracking `0`), so keys
+//!   over it and disabling them return that value; an absent fill has no such value and is created only by
+//!   `property.set_value`.
 //!
 //! Render queue (lane SMB-DELIVERY-QUEUE-1, [STU-MOT-125]): `composition.queue_reorder` (`index` in the queue),
 //! `composition.queue_duplicate` (a copy after the item, `new_item_id` or `<item_id>-copy`; it keeps the module
@@ -321,6 +342,11 @@ struct Edit<'r> {
     label: Option<&'static str>,
     /// The user export recipes entry body (`composition.queue_apply_template`).
     export_recipes: Option<&'r [u8]>,
+    /// The committed snapshot the records were read against (the implied-value port evaluates over it).
+    snapshot: &'r Snapshot,
+    /// The host's implied-value port (module docs); `None` on the port-less run.
+    implied: Option<&'r dyn ImpliedValues>,
+    cancel: &'r CancellationToken,
 }
 
 /// The document layer a command creates.
@@ -435,13 +461,17 @@ pub trait ImpliedValues {
 impl Run<'_> {
     /// [`Run::motion_command`] with the host's implied-value port (module docs).
     pub fn motion_command_with(&mut self, command_id: &str, params: &Value, implied: &dyn ImpliedValues) -> bool {
-        let _ = implied;
-        run(self, command_id, params)
+        run_with(self, command_id, params, Some(implied))
     }
 }
 
 /// Runs one motion command (`Run::motion_command`).
 pub(super) fn run(run: &mut Run<'_>, command_id: &str, params: &Value) -> bool {
+    run_with(run, command_id, params, None)
+}
+
+/// [`run`] with the host port, if any, for an absent anchor or position (module docs).
+fn run_with(run: &mut Run<'_>, command_id: &str, params: &Value, implied: Option<&dyn ImpliedValues>) -> bool {
     let before = run.frames.count();
     let Some(row) = row(command_id) else {
         let r = run.own_or_push("motion_command", before, Err("unknown_command"));
@@ -454,7 +484,7 @@ pub(super) fn run(run: &mut Run<'_>, command_id: &str, params: &Value) -> bool {
         return run.push(op, before, Err("not_open"), None, None);
     }
     let _ = run.begin(op, None);
-    match plan(run, row, params) {
+    match plan(run, row, params, implied) {
         Err(No(code, at)) => {
             let r = run.own_op(op, before, Err(code));
             target(run, &at);
@@ -495,7 +525,7 @@ struct Planned {
     label: Option<&'static str>,
 }
 
-fn plan(run: &Run<'_>, row: &'static CommandEntry, params: &Value) -> R<Planned> {
+fn plan(run: &Run<'_>, row: &'static CommandEntry, params: &Value, implied: Option<&dyn ImpliedValues>) -> R<Planned> {
     run.cancel.check().map_err(|_| No("canceled", String::new()))?;
     let Value::Object(map) = params else {
         return no("parameter_invalid", "parameters");
@@ -518,7 +548,21 @@ fn plan(run: &Run<'_>, row: &'static CommandEntry, params: &Value) -> R<Planned>
         // Vector, raster or other records keyed by the layer id would not follow the copy.
         return no("layer_duplicate_unsupported", id);
     }
-    let mut edit = Edit { row, doc, comp, motion, create: Vec::new(), detail: Map::new(), keys: &run.keyframes, next_keys: None, label: None, export_recipes: session.document_entry(super::export_recipes::EXPORT_RECIPES_ENTRY) };
+    let mut edit = Edit {
+        row,
+        doc,
+        comp,
+        motion,
+        create: Vec::new(),
+        detail: Map::new(),
+        keys: &run.keyframes,
+        next_keys: None,
+        label: None,
+        export_recipes: session.document_entry(super::export_recipes::EXPORT_RECIPES_ENTRY),
+        snapshot: session.snapshot(),
+        implied,
+        cancel: run.cancel,
+    };
     apply(&mut edit, &P(map))?;
     let Edit { comp, motion, create, detail, next_keys: keys, label, .. } = edit;
     if !row.mutates_authority {
@@ -904,7 +948,7 @@ fn apply(e: &mut Edit<'_>, p: &P<'_>) -> R<()> {
             // since the property is not animated yet), so enabling never changes the render; the row
             // declares no `value` (lane SMB-FIX-ANIMATION-VALUES-1).
             let (id, prop, time) = key_address(p)?;
-            let ((sv, keys), _) = current_slot(e, &id, &prop)?;
+            let ((sv, keys), _) = current_slot(e, &id, &prop, time)?;
             if !keys.is_empty() {
                 return no("property_already_animated", &prop);
             }
@@ -919,12 +963,12 @@ fn apply(e: &mut Edit<'_>, p: &P<'_>) -> R<()> {
         }
         "keyframe.add_at_current" => {
             let (id, prop, time) = key_address(p)?;
-            let ((sv, keys), interpolable) = current_slot(e, &id, &prop)?;
+            let ((sv, keys), interpolable) = current_slot(e, &id, &prop, time)?;
             add_at_current(sv, keys, time, interpolable)
         }
         "keyframe.toggle_at_current" => {
             let (id, prop, time) = key_address(p)?;
-            let ((sv, keys), interpolable) = current_slot(e, &id, &prop)?;
+            let ((sv, keys), interpolable) = current_slot(e, &id, &prop, time)?;
             let toggled = if let Ok(at) = keys.binary_search_by_key(&time, |k| k.time) {
                 keys.remove(at);
                 "deleted"
@@ -1828,6 +1872,9 @@ fn seeded_slot<'e>(e: &'e mut Edit<'_>, layer_id: &str, prop: &str, hint: Option
         return no("parameter_invalid", "property");
     }
     let parts: Vec<&str> = prop.split('.').collect();
+    // A member with no implied value (a point of interest, a text animator fill) is created only from an
+    // explicit set value, never from a key (lane SMB-MOTION-IMPLIED-VALUES-1, [STU-MOT-020b]).
+    let explicit = if from_keys { None } else { hint };
     match parts.as_slice() {
         ["shape", rest @ ..] => {
             e.layer_mut(layer_id)?;
@@ -1835,7 +1882,7 @@ fn seeded_slot<'e>(e: &'e mut Edit<'_>, layer_id: &str, prop: &str, hint: Option
         }
         ["text", rest @ ..] => {
             e.layer_mut(layer_id)?;
-            return Ok((text_slot(e, layer_id, rest, hint, prop)?, true));
+            return Ok((text_slot(e, layer_id, rest, explicit, prop)?, true));
         }
         _ => {}
     }
@@ -1894,8 +1941,8 @@ fn seeded_slot<'e>(e: &'e mut Edit<'_>, layer_id: &str, prop: &str, hint: Option
             };
             match *name {
                 "zoom" => keyed(&mut c.zoom),
-                // A point of interest makes the camera two-node: only with the caller's value.
-                "point_of_interest" => member(&mut c.point_of_interest, None, hint, prop)?,
+                // A point of interest makes the camera two-node: only an explicit set value creates it.
+                "point_of_interest" => member(&mut c.point_of_interest, None, explicit, prop)?,
                 other => named(&mut c.values, other, prop)?,
             }
         }
@@ -1906,7 +1953,7 @@ fn seeded_slot<'e>(e: &'e mut Edit<'_>, layer_id: &str, prop: &str, hint: Option
             match *name {
                 "colour" => keyed(&mut c.colour),
                 "intensity" => keyed(&mut c.intensity),
-                "point_of_interest" => member(&mut c.point_of_interest, None, hint, prop)?,
+                "point_of_interest" => member(&mut c.point_of_interest, None, explicit, prop)?,
                 other => named(&mut c.values, other, prop)?,
             }
         }
@@ -2032,7 +2079,7 @@ fn text_slot<'e>(e: &'e mut Edit<'_>, id: &str, rest: &[&str], hint: Option<&[f6
             let Some(a) = usize::try_from(animator).ok().and_then(|i| t.animators.get(i)) else {
                 return no("property_not_found", prop);
             };
-            // The address must fit even when the caller gives the value.
+            // The address must fit even when the caller gives the value; `hint` is an explicit set value only.
             let Some(start) = text_base(a, selector, param, prop)?.or_else(|| hint.map(<[f64]>::to_vec)) else {
                 return no("property_default_unknown", prop);
             };
@@ -2043,7 +2090,8 @@ fn text_slot<'e>(e: &'e mut Edit<'_>, id: &str, rest: &[&str], hint: Option<&[f6
     Ok(keyed(&mut t.streams[at].value))
 }
 
-/// The authored value of a text parameter (`None`: the property is absent, so no value is implied).
+/// The authored value of a text parameter, or the implied value of one absent from the animator (`None`: an
+/// absent fill, which implies no value).
 fn text_base(a: &StudioTextAnimator, selector: u32, param: StudioTextParam, prop: &str) -> R<Option<Vec<f64>>> {
     use StudioTextParam as T;
     use StudioTextSelector as S;
@@ -2061,13 +2109,18 @@ fn text_base(a: &StudioTextAnimator, selector: u32, param: StudioTextParam, prop
         }));
     }
     let p = &a.properties;
+    // An absent property leaves the character unchanged, and these values are exact identities of motion's
+    // evaluator (hsk-studio-motion src/text_animator.rs:500-529 `evaluate_text_animators`: position adds
+    // `amount * [0, 0]`, scale multiplies by `(100 + amount * 0) / 100`, rotation adds `amount * 0`, opacity
+    // multiplies by `(100 + amount * 0) / 100`, tracking adds `amount * 0`), so they are the implied values
+    // (lane SMB-MOTION-IMPLIED-VALUES-1, [STU-MOT-020b]). Fill mixes toward its colour: no fill is neutral.
     Ok(match param {
-        T::Position => p.position.map(|v| v.to_vec()),
-        T::Scale => p.scale.map(|v| v.to_vec()),
-        T::Rotation => p.rotation.map(|v| vec![v]),
-        T::Opacity => p.opacity.map(|v| vec![v]),
+        T::Position => Some(p.position.map_or_else(|| vec![0.0, 0.0], |v| v.to_vec())),
+        T::Scale => Some(p.scale.map_or_else(|| vec![100.0, 100.0], |v| v.to_vec())),
+        T::Rotation => Some(vec![p.rotation.unwrap_or(0.0)]),
+        T::Opacity => Some(vec![p.opacity.unwrap_or(100.0)]),
         T::Fill => p.fill.map(|v| v.to_vec()),
-        T::Tracking => p.tracking.map(|v| vec![v]),
+        T::Tracking => Some(vec![p.tracking.unwrap_or(0.0)]),
         _ => return no("property_not_found", prop),
     })
 }
@@ -2151,12 +2204,49 @@ fn property_set(e: &mut Edit<'_>, p: &P<'_>) -> R<()> {
 
 /// The property a key-at-current-value command keys ([STU-MOT-038]: adding captures the current
 /// evaluated value, so it never changes the render). The rows declare no `value`, so a caller's
-/// value is refused `parameter_unknown` before planning, never seeded: where the implied value is
-/// not knowable here (an absent position, anchor or point of interest, whose value composite
-/// derives from the content) the command is `property_default_unknown`, and `keyframe.set` is the
-/// explicit route (round R60 attempt-2 probe and review F5, lane SMB-MOTION-COMMANDS-2).
-fn current_slot<'e>(e: &'e mut Edit<'_>, id: &str, prop: &str) -> R<(Slot<'e>, bool)> {
+/// value is refused `parameter_unknown` before planning, never seeded (round R60 attempt-2 probe and
+/// review F5, lane SMB-MOTION-COMMANDS-2). An absent anchor or position takes the value the host's
+/// port evaluates at `time` in a `static_implied` stream (module docs, lane SMB-MOTION-IMPLIED-VALUES-1);
+/// without a port, and for a point of interest, the command is `property_default_unknown`.
+fn current_slot<'e>(e: &'e mut Edit<'_>, id: &str, prop: &str, time: u64) -> R<(Slot<'e>, bool)> {
+    if let Some(property) = implied_property(prop) {
+        e.composition_of(id)?;
+        if implied_stream(e, id, prop).is_none() {
+            let static_value = implied_value(e, id, prop, property, time)?;
+            e.layer_mut(id)?.streams.push(StudioPropertyStream { property, static_value, keyframes: Vec::new(), static_implied: true });
+        }
+    }
     slot(e, id, prop, None)
+}
+
+/// The value of an absent anchor or position at `time`, from the host's port (module docs): refused
+/// `property_default_unknown` without a port, for a position under a keyed anchor and on any port failure,
+/// `canceled` on a cancel, `parameter_invalid` for a `time` outside `i64`.
+fn implied_value(e: &Edit<'_>, id: &str, prop: &str, property: StudioLayerProperty, time: u64) -> R<Vec<f64>> {
+    let Some(port) = e.implied else {
+        return no("property_default_unknown", prop);
+    };
+    // An absent position is the content origin plus the anchor at each tick: under a keyed anchor one
+    // position key would freeze it and change the render at every other tick ([STU-MOT-038]).
+    if property == StudioLayerProperty::Position && implied_stream(e, id, "anchor").is_some_and(|s| !s.keyframes.is_empty()) {
+        return no("property_default_unknown", prop);
+    }
+    let Ok(tick) = i64::try_from(time) else {
+        return no("parameter_invalid", "time");
+    };
+    let composition_id = e.composition_of(id)?.composition_id.clone();
+    let evaluated = port.evaluate(e.snapshot, &e.comp, &composition_id, id, tick, e.cancel);
+    if e.cancel.check().is_err() || matches!(evaluated, Err("canceled")) {
+        return no("canceled", prop);
+    }
+    let Ok((anchor, position)) = evaluated else {
+        return no("property_default_unknown", prop);
+    };
+    let value = if property == StudioLayerProperty::Anchor { anchor } else { position };
+    if !value.iter().all(|v| v.is_finite()) {
+        return no("property_default_unknown", prop);
+    }
+    Ok(value.to_vec())
 }
 
 fn add_at_current(sv: &[f64], keys: &mut Vec<Key>, time: u64, interpolable: bool) -> R<()> {
@@ -2342,7 +2432,21 @@ fn gather(entries: &[(&str, &str, &[Key])], times: Option<&BTreeSet<u64>>) -> R<
 /// The keys of one property address on `layer_id` (its address checked; a property that is not
 /// yet stored has none).
 fn property_keys(e: &Edit<'_>, layer_id: &str, prop: &str) -> R<Vec<Key>> {
-    let mut probe = Edit { row: e.row, doc: e.doc, comp: e.comp.clone(), motion: e.motion.clone(), create: Vec::new(), detail: Map::new(), keys: e.keys, next_keys: None, label: None, export_recipes: e.export_recipes };
+    let mut probe = Edit {
+        row: e.row,
+        doc: e.doc,
+        comp: e.comp.clone(),
+        motion: e.motion.clone(),
+        create: Vec::new(),
+        detail: Map::new(),
+        keys: e.keys,
+        next_keys: None,
+        label: None,
+        export_recipes: e.export_recipes,
+        snapshot: e.snapshot,
+        implied: None,
+        cancel: e.cancel,
+    };
     match slot(&mut probe, layer_id, prop, None) {
         Ok(((_, keys), _)) => Ok(keys.clone()),
         Err(No("property_default_unknown", _)) => Ok(Vec::new()),
