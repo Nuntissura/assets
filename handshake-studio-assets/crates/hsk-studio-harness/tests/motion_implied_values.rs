@@ -192,6 +192,27 @@ fn an_absent_position_under_a_keyed_anchor_is_refused_before_the_port() {
     });
 }
 
+/// Review f6b041c2 F1: the renderer draws a camera or light without a position stream at the composition centre
+/// (composite `camera_at`, `lights_at`), not at the transform group's value, and never reads its anchor when it
+/// draws it, so the port has no value to key: refused before the port, nothing changes.
+#[test]
+fn a_camera_or_light_anchor_or_position_is_refused_before_the_port() {
+    with_layer(|run| {
+        let port = Port::new(Ok(([0.0, 0.0], [0.0, 0.0])));
+        let camera = cmd(run, "composition.add_layer", json!({"composition_id": "main", "kind": "camera"}))["layer_id"].as_str().unwrap().to_string();
+        let light = cmd(run, "composition.add_layer", json!({"composition_id": "main", "kind": "light"}))["layer_id"].as_str().unwrap().to_string();
+        for id in [&camera, &light] {
+            for property in ["position", "anchor"] {
+                for row in ["property.enable_animation", "keyframe.add_at_current", "keyframe.toggle_at_current"] {
+                    let (code, target) = refused_by(run, Some(&port), row, json!({"layer_id": id, "property": property, "time": S}));
+                    assert_eq!((code.as_str(), target), ("property_default_unknown", json!(property)), "{row} {id}");
+                }
+            }
+        }
+        assert_eq!(port.calls(), 0);
+    });
+}
+
 #[test]
 fn port_failures_refuse_typed_and_change_nothing() {
     with_layer(|run| {
@@ -295,7 +316,7 @@ mod common;
 mod renderer {
     //! `Viewer::motion_command` fills the port from the composite evaluator: the keyed value is the one the
     //! renderer draws with, so enabling animation changes no frame.
-    use super::common::{Scratch, solid_psd};
+    use super::common::{L, Scratch, layered_psd, solid_psd};
     use super::*;
     use hsk_studio_composite::temporal::composition::{CompositionInput, CompositionTemporalSource};
     use hsk_studio_composite::{BlendSpace, RenderInputs, TileInfo};
@@ -360,7 +381,7 @@ mod renderer {
         let Payload::Raster { tiles } = &l.payload else { panic!("{id} is not raster") };
         assert_eq!(tiles.len(), 1, "one tile");
         assert_eq!((tiles[0].column, tiles[0].row), (0, 0));
-        assert_eq!((serde_json::to_value(&tiles[0].width.unit).unwrap(), serde_json::to_value(&tiles[0].height.unit).unwrap()), (json!("px"), json!("px")));
+        assert_eq!((serde_json::to_value(tiles[0].width.unit).unwrap(), serde_json::to_value(tiles[0].height.unit).unwrap()), (json!("px"), json!("px")));
         [tiles[0].width.value / 2.0, tiles[0].height.value / 2.0]
     }
 
@@ -458,6 +479,75 @@ mod renderer {
         let before = (v.run().document_entry("composition").map(<[u8]>::to_vec), v.run().history());
         assert!(v.motion_command("property.enable_animation", &json!({"layer_id": text, "property": "anchor", "time": S})).is_err());
         assert_eq!(v.run().ops().last().unwrap()["error"], "property_default_unknown");
+        assert_eq!((v.run().document_entry("composition").map(<[u8]>::to_vec), v.run().history()), before);
+    }
+
+    /// The evaluator's source over the open document's FULL records, rooted at `comp` (as [`matrices`] builds it).
+    fn full_source(v: &Viewer, comp: &str) -> CompositionTemporalSource {
+        let cancel = CancellationToken::default();
+        let records: StudioCompositionRecords = serde_json::from_slice(v.run().document_entry("composition").unwrap()).unwrap();
+        let snapshot = v.run().snapshot().unwrap();
+        let input = CompositionInput { snapshot, expected_revision: snapshot.document().revision, records: &records, composition_id: comp, budget: Budget::default(), resolver: &Available, blend_space: SPACE.blend_space, info: &info, space: SPACE, inputs: RenderInputs::default() };
+        CompositionTemporalSource::new(&input, &cancel).unwrap_or_else(|e| panic!("{e:?}"))
+    }
+
+    /// Review f6b041c2 F1, F3, F4: a layer with a parent and a track matte, the null it is parented to and a
+    /// precomposition of a non-empty composition key the value the evaluator gives over the full records (the
+    /// port evaluates the layer alone), and no scene matrix moves; a camera's position and anchor are refused.
+    #[test]
+    fn a_parent_a_matte_and_nested_layers_change_no_implied_value_and_a_camera_is_refused() {
+        let s = Scratch::new("motion-implied-parented");
+        let path = s.0.join("three.psd");
+        let plane = |name: &'static str, v: u8| L { name, rect: [0, 0, 32, 32], channels: vec![(0, vec![v; 1024]), (1, vec![v; 1024]), (2, vec![v; 1024])] };
+        std::fs::write(&path, layered_psd(32, 32, &[plane("paper", 200), plane("mask", 120), plane("nested", 40)])).unwrap();
+        let mut v = Viewer::new(Prefer::Cpu);
+        v.open(&path).unwrap_or_else(|e| panic!("{e}"));
+        let named = |v: &Viewer, name: &str| v.layers().into_iter().find(|r| r.name == name).unwrap().layer_id;
+        let (paper, mask, nested) = (named(&v, "paper"), named(&v, "mask"), named(&v, "nested"));
+        new_comp(&mut v, "main", 64, 32);
+        new_comp(&mut v, "inner", 40, 20);
+        add(&mut v, json!({"composition_id": "main", "kind": "existing", "layer_id": paper}));
+        add(&mut v, json!({"composition_id": "main", "kind": "existing", "layer_id": mask}));
+        let null = add(&mut v, json!({"composition_id": "main", "kind": "null"}));
+        add(&mut v, json!({"composition_id": "inner", "kind": "existing", "layer_id": nested}));
+        let pre = add(&mut v, json!({"composition_id": "main", "kind": "precomp", "source_composition_id": "inner"}));
+        let camera = add(&mut v, json!({"composition_id": "main", "kind": "camera"}));
+        vcmd(&mut v, "composition.set_parent", json!({"layer_id": paper, "parent": null}));
+        vcmd(&mut v, "composition.set_track_matte", json!({"layer_id": paper, "source_layer_id": mask, "mode": "alpha"}));
+        // Scale and rotation pivot on the anchor; the null's move the parented raster.
+        for id in [&paper, &null, &pre] {
+            vcmd(&mut v, "property.set_value", json!({"layer_id": id, "property": "scale", "value": [50.0, 75.0]}));
+            vcmd(&mut v, "property.set_value", json!({"layer_id": id, "property": "rotation", "value": [30.0]}));
+        }
+        let want = matrices(&v, "main");
+        assert!(want.iter().all(|f| f.iter().any(|(id, _)| id == &paper)), "the parented raster draws: {want:?}");
+        let cancel = CancellationToken::default();
+        let full = full_source(&v, "main");
+        let implied: Vec<([f64; 2], [f64; 2])> = [&paper, &null, &pre].iter().map(|id| full.layer_anchor_position(id, S as i64, &cancel).unwrap()).collect();
+        for (id, (anchor, position)) in [&paper, &null, &pre].into_iter().zip(&implied) {
+            vcmd(&mut v, "property.enable_animation", json!({"layer_id": id, "property": "position", "time": S}));
+            vcmd(&mut v, "property.enable_animation", json!({"layer_id": id, "property": "anchor", "time": S}));
+            for (property, value) in [("anchor", anchor), ("position", position)] {
+                let st = keyed(&v, id, property);
+                assert_eq!((st["static_implied"].clone(), st["keyframes"][0]["value"].clone()), (json!(true), json!(value)), "{id} {property}: {st}");
+            }
+        }
+        let got = matrices(&v, "main");
+        for (a, b) in want.iter().zip(&got) {
+            assert_eq!(a.len(), b.len());
+            for ((ia, ma), (ib, mb)) in a.iter().zip(b) {
+                assert_eq!(ia, ib);
+                for (x, y) in ma.iter().zip(mb) {
+                    assert!((x - y).abs() < 1e-9, "{ia}: enabling animation moved the layer: {ma:?} vs {mb:?}");
+                }
+            }
+        }
+        // A camera without a position stream is drawn at the composition centre, not at the port's value: refused.
+        let before = (v.run().document_entry("composition").map(<[u8]>::to_vec), v.run().history());
+        for property in ["position", "anchor"] {
+            assert!(v.motion_command("property.enable_animation", &json!({"layer_id": camera, "property": property, "time": S})).is_err(), "{property}");
+            assert_eq!(v.run().ops().last().unwrap()["error"], "property_default_unknown", "{property}");
+        }
         assert_eq!((v.run().document_entry("composition").map(<[u8]>::to_vec), v.run().history()), before);
     }
 }
