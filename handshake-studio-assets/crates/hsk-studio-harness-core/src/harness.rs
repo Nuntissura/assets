@@ -1052,6 +1052,18 @@ impl Run<'_> {
         self.session.as_ref().map(Session::snapshot)
     }
 
+    /// How many entries of the working session's revision vector name the node `node_id` (every entry
+    /// for `None`); 0 when nothing is open. Lane SMB-ID-STABILITY-REVISIONS-1: what a retirement left.
+    pub fn revision_entries(&self, node_id: Option<&str>) -> usize {
+        self.session.as_ref().map_or(0, |s| s.revisions().iter().filter(|e| node_id.is_none_or(|id| e.address.target.node_id == id)).count())
+    }
+
+    /// Sets the working session's revision budget (`Session::set_revision_budget`; a run opens its
+    /// sessions with the default, 8192 entries). False when nothing is open. No record: nothing ran.
+    pub fn set_revision_budget(&mut self, revisions: usize) -> bool {
+        self.session.as_mut().map(|s| s.set_revision_budget(revisions)).is_some()
+    }
+
     /// The operation records so far (the `ops` of [`Run::finish`]).
     pub fn ops(&self) -> &[Value] {
         &self.ops

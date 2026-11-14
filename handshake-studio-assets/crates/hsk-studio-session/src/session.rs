@@ -3491,6 +3491,27 @@ impl Session {
         &self.revisions
     }
 
+    /// The most entries the revision vector may hold before chronicle refuses every proposal
+    /// `budget_exceeded` (`Budgets::chronicle.revisions`), for a caller that decides when to call
+    /// [`Session::retire_revisions`].
+    pub fn revision_budget(&self) -> usize {
+        self.config.budgets.chronicle.revisions
+    }
+
+    /// Sets that budget for the proposals from now on (the caller declares its budgets, [STU-CON-026]);
+    /// a vector already over it is refused `budget_exceeded` until entries are retired. Nothing else
+    /// changes. Test: hsk-studio-harness-core tests/run_revision_retirement.rs.
+    pub fn set_revision_budget(&mut self, revisions: usize) {
+        self.config.budgets.chronicle.revisions = revisions;
+    }
+
+    /// Lane SMB-ID-STABILITY-REVISIONS-1, red commit: the signature only. Nothing is retired yet, so
+    /// tests/revision_retirement.rs fails.
+    pub fn retire_revisions(&mut self, reachable: &BTreeSet<String>) -> usize {
+        let _ = reachable;
+        0
+    }
+
     /// Stack parent and index (0 = bottom-most) of a layer of the current revision, as chronicle's
     /// `placement` property reads it; `None` for an absent or unstacked layer.
     pub fn layer_placement(&self, layer_id: &str) -> Option<(folio::Parent, u64)> {
