@@ -634,6 +634,150 @@ pub(super) mod tests {
         assert_eq!((history(&v), v.run.snapshot().unwrap().document().layers.clone()), before, "the step is rolled back");
     }
 
+    /// Lane SMB-LAYER-RECORD-PRUNE-2, pin for the dropped exact-boundary matching (lead ruling 2026-11-14): every
+    /// candidate is a canonical id of one fixed length, so none is a strict part of another canonical id (a longer
+    /// spelling does not parse, and two distinct ids never contain each other); an occurrence glued to other bytes
+    /// cannot be told from a derived key that refers to the id, so it keeps the id.
+    #[test]
+    fn canonical_ids_never_nest_and_a_glued_occurrence_keeps_the_id() {
+        use hsk_studio_accord::DomainId;
+        let ids = ["SVPT-01a1d557-eb59-7ede-a000-000000000001", "SVPT-01a1d557-eb59-7ede-a000-000000000012", "STXT-01a1d557-eb59-7ede-9000-000000000001", "STYS-01a1d557-eb59-7ede-9000-000000000001", "SSTY-01a1d557-eb59-7ede-9000-000000000001"];
+        let none = CancellationToken::default();
+        for id in ids {
+            assert_eq!((DomainId::parse(id).is_ok(), id.len()), (true, 41), "{id} is canonical, of the one length");
+            for longer in [format!("{id}2"), format!("x{id}"), format!("{id}-copy"), format!("{id}_width"), format!("x-{id}")] {
+                assert!(DomainId::parse(&longer).is_err(), "{longer} is no canonical id: no id holds {id} as a strict part");
+            }
+            for other in ids.iter().filter(|o| **o != id) {
+                assert!(!other.contains(id), "{id} is no part of {other}");
+            }
+            // Exactly bounded (a quoted string, a list element, a key): only that id is found.
+            let part = format!("{{\"path_ids\":[\"{id}\"],\"k\":{{\"{id}\":1}}}}");
+            assert_eq!(occurring(&[part.as_bytes()], &set(&ids), &none, MAX_SCAN_BYTES).unwrap(), set(&[id]));
+        }
+        // Glued to id bytes on either side, without delimiters, alone in its part, and next to 0 bytes and bytes
+        // that are no UTF-8: found every time, without a panic and inside a budget of the part's own length.
+        let id = ids[0];
+        let hostile: Vec<Vec<u8>> = vec![
+            format!("{id}_width").into_bytes(),
+            format!("x-{id}").into_bytes(),
+            format!("{id}{id}").into_bytes(),
+            [b"\0\0".as_slice(), id.as_bytes(), b"\0".as_slice()].concat(),
+            [[0xff_u8, 0xfe].as_slice(), id.as_bytes(), [0xc3_u8].as_slice()].concat(),
+            id.as_bytes().to_vec(),
+        ];
+        for part in &hostile {
+            assert_eq!(occurring(&[part.as_slice()], &set(&ids), &none, part.len()).unwrap(), set(&[id]), "{part:?}");
+        }
+        // A cut-off id (a part ending inside it) is not found; empty and delimiter-free parts find nothing; the
+        // budget holds for them too.
+        let cut = id.as_bytes().get(..40).unwrap();
+        let zeros = [0_u8; 64];
+        let high = [0xff_u8; 64];
+        assert!(occurring(&[cut, b"".as_slice(), zeros.as_slice(), high.as_slice()], &set(&ids), &none, MAX_SCAN_BYTES).unwrap().is_empty());
+        assert_eq!(occurring(&[zeros.as_slice(), zeros.as_slice()], &set(&ids), &none, 100), Err(SCAN_OVER_BUDGET));
+    }
+
+    fn ok(v: &mut Viewer, id: &str, params: serde_json::Value) -> serde_json::Value {
+        let serde_json::Value::Object(map) = params else { panic!("parameters are an object") };
+        v.run_command(id, &map).unwrap_or_else(|r| panic!("{id}: {} {}", r.code, r.detail))
+    }
+
+    /// A vector layer with a live filter stack.
+    fn filtered_shape(v: &mut Viewer, a: [f64; 2], b: [f64; 2]) -> String {
+        let id = v.draw_shape(vector::ShapeKind::Rectangle, a, b, false).unwrap();
+        let params = serde_json::json!([{"type": "Int", "key": "copies", "value": 1}, {"type": "Real", "key": "move_horizontal", "value": 4.0}]);
+        ok(v, "vector.live_filter_apply", serde_json::json!({"layer": id, "filter_kind": "hsk.studio.vector_effect.step_repeat", "params": params}));
+        v.select(None);
+        id
+    }
+
+    fn step(index: u64, command: &str, params: Vec<(&str, hsk_studio_harness_core::RecordedValue)>) -> hsk_studio_harness_core::ActionStep {
+        hsk_studio_harness_core::ActionStep {
+            index,
+            enabled: true,
+            expanded: false,
+            with_dialog: false,
+            dialog_options: hsk_studio_harness_core::action::DialogOption::Silent,
+            command_id: command.to_string(),
+            display_name: command.to_string(),
+            has_parameters: true,
+            parameter_class: None,
+            parameters: Some(params.into_iter().map(|(k, v)| (k.to_string(), v)).collect()),
+        }
+    }
+
+    fn action(steps: Vec<hsk_studio_harness_core::ActionStep>) -> hsk_studio_harness_core::ActionRecord {
+        hsk_studio_harness_core::ActionRecord {
+            action_id: "SACT-019abcde-0000-7000-8000-0000000000b1".into(),
+            index: 0,
+            name: "delete".into(),
+            function_key_index: 0,
+            shift_modifier: false,
+            command_modifier: false,
+            color_index: 0,
+            expanded: false,
+            declared_step_count: u64::try_from(steps.len()).unwrap(),
+            steps,
+        }
+    }
+
+    fn delete_step(index: u64, layer: &str) -> hsk_studio_harness_core::ActionStep {
+        use hsk_studio_harness_core::RecordedValue as V;
+        let write = V::List(vec![V::Reference(layer.to_string()), V::Enumerated("place.delete".into())]);
+        step(index, "layer.restructure", vec![("op", V::String("delete".into())), ("writes", V::List(vec![write]))])
+    }
+
+    /// The layers (sorted JSON) and the vector entry bytes.
+    fn vector_state(v: &Viewer) -> (Vec<String>, Vec<u8>) {
+        let mut layers: Vec<String> = v.run.snapshot().unwrap().document().layers.iter().map(|l| serde_json::to_string(l).unwrap()).collect();
+        layers.sort();
+        (layers, v.run.document_entry(vector::ENTRY).map(<[u8]>::to_vec).unwrap_or_default())
+    }
+
+    /// The live filter stacks of the vector entry that `layer` owns (JSON text).
+    fn filter_stacks(v: &Viewer, layer: &str) -> Vec<String> {
+        let entry: serde_json::Value = v.run.document_entry(vector::ENTRY).map_or(serde_json::Value::Null, |b| serde_json::from_slice(b).unwrap());
+        entry["vector_records"]["live_filters"].as_array().map(|a| a.iter().filter(|s| s["layer_id"] == layer).map(ToString::to_string).collect()).unwrap_or_default()
+    }
+
+    /// Lane SMB-LAYER-RECORD-PRUNE-2, guard (green at its base 5655345b: no viewer plays actions yet, and the one
+    /// that will needs no hook): a played action inside [`Viewer::structure_step`] prunes like any structure step. The
+    /// deleted layer's records leave in the action's ONE history step, undo restores the layer and its records
+    /// together, redo removes both, a bystander's records are unchanged, and a faulted action (rolled back by
+    /// `Run::play_action`) leaves the layers, the entry and the history as they were.
+    #[test]
+    fn a_played_action_inside_a_structure_step_prunes_in_the_actions_one_step() {
+        use hsk_studio_harness_core::{PlayMode, RecordedValue as V};
+        let mut v = viewer();
+        v.set_vector_tool(vector::VectorTool { fill_on: true, fill: [200, 0, 0], stroke_on: false, ..vector::VectorTool::default() });
+        let bystander = filtered_shape(&mut v, [60.0, 10.0], [80.0, 30.0]);
+        let gone = filtered_shape(&mut v, [10.0, 10.0], [30.0, 30.0]);
+        let kept = filter_stacks(&v, &bystander);
+        assert!(kept.len() == 1 && filter_stacks(&v, &gone).len() == 1, "set-up: both layers own a live filter stack");
+        let (before, steps) = (vector_state(&v), history(&v));
+
+        // A faulted action: the delete applies, the next step's layer does not resolve, the play rolls back.
+        let faulted = action(vec![delete_step(0, &gone), step(1, "layer.rename", vec![("layer", V::Reference("SLYR-019abcde-0000-7000-8000-0000000000ff".into())), ("name", V::String("x".into()))])]);
+        let r = v.structure_step("action.play", "play".into(), |run| run.play_action(&faulted, PlayMode::Headless));
+        assert!(r.is_err(), "the faulted action is refused: {r:?}");
+        assert_eq!((vector_state(&v), history(&v)), (before.clone(), steps), "its rollback leaves every layer, record and history step");
+
+        let played = action(vec![delete_step(0, &gone)]);
+        v.structure_step("action.play", "play".into(), |run| run.play_action(&played, PlayMode::Headless)).unwrap();
+        assert!(v.prune_warnings().is_empty(), "{:?}", v.prune_warnings());
+        assert_eq!(history(&v), (steps.0.saturating_add(1), 0), "the action and its prune are one history step");
+        assert!(!v.run.snapshot().unwrap().document().layers.iter().any(|l| l.layer_id == gone), "the action deleted the layer");
+        let entry = v.run.document_entry(vector::ENTRY).unwrap().to_vec();
+        assert!(!mentions(&entry, &set(&[gone.as_str()])), "the deleted layer's records leave in the action's step");
+        assert_eq!(filter_stacks(&v, &bystander), kept, "the bystander's records are unchanged");
+        v.undo().unwrap();
+        assert_eq!(vector_state(&v), before, "one undo restores the layer and its records together");
+        v.redo().unwrap();
+        assert_eq!(v.run.document_entry(vector::ENTRY).unwrap(), entry.as_slice(), "redo removes both again");
+        assert_eq!(filter_stacks(&v, &bystander), kept);
+    }
+
     #[test]
     fn own_type_styles_are_the_layer_uuid_and_its_variants() {
         let own = own_type_styles("SLYR-01a1d557-eb59-7ede-9000-000000000001");
