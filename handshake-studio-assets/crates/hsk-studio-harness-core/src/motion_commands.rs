@@ -87,7 +87,10 @@
 //!   `property.set_value`. Refused `property_default_unknown` (nothing changes): every port-less run (the
 //!   default `Run::motion_command`, a viewer-only process drive, native-host `[document]`), an absent position
 //!   while the anchor stream has keys (the position follows the keyed anchor, so one key would freeze it and
-//!   change the render at other ticks), and any port failure (the Viewer's port refuses a layer whose content
+//!   change the render at other ticks), a camera or light layer (the renderer draws one without a position
+//!   stream at the composition centre and never reads its anchor to draw it, composite `camera_at` and
+//!   `lights_at`, so the port's transform group is not its drawn value; review f6b041c2 F1; `keyframe.set`
+//!   stays the explicit route), and any port failure (the Viewer's port refuses a layer whose content
 //!   its render-queue reading cannot build, such as a document text or vector layer); a cancel during the
 //!   port is `canceled`; a `time` outside `i64` is `parameter_invalid`.
 //! - A camera or light point of interest is created only by `property.set_value` (the explicit one-node to
@@ -2220,7 +2223,8 @@ fn current_slot<'e>(e: &'e mut Edit<'_>, id: &str, prop: &str, time: u64) -> R<(
 }
 
 /// The value of an absent anchor or position at `time`, from the host's port (module docs): refused
-/// `property_default_unknown` without a port, for a position under a keyed anchor and on any port failure,
+/// `property_default_unknown` without a port, for a position under a keyed anchor, for a camera or light layer
+/// and on any port failure,
 /// `canceled` on a cancel, `parameter_invalid` for a `time` outside `i64`.
 fn implied_value(e: &Edit<'_>, id: &str, prop: &str, property: StudioLayerProperty, time: u64) -> R<Vec<f64>> {
     let Some(port) = e.implied else {
@@ -2229,6 +2233,12 @@ fn implied_value(e: &Edit<'_>, id: &str, prop: &str, property: StudioLayerProper
     // An absent position is the content origin plus the anchor at each tick: under a keyed anchor one
     // position key would freeze it and change the render at every other tick ([STU-MOT-038]).
     if property == StudioLayerProperty::Position && implied_stream(e, id, "anchor").is_some_and(|s| !s.keyframes.is_empty()) {
+        return no("property_default_unknown", prop);
+    }
+    // A camera or light is not drawn with its transform group: without a position stream it stands at the
+    // composition centre and its anchor is not read (composite temporal/composition.rs `camera_at`, `lights_at`),
+    // so the port's value would move it (review f6b041c2 F1).
+    if e.comp.layer(id).is_some_and(|(_, l)| l.camera.is_some() || l.light.is_some()) {
         return no("property_default_unknown", prop);
     }
     let Ok(tick) = i64::try_from(time) else {

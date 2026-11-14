@@ -1432,7 +1432,9 @@ impl CompositionTemporalSource {
     /// of root-composition layer `layer_id` at `tick`: the transform group every frame of this source draws the
     /// layer with, an absent stream at its implied value (the anchor at the content centre, the position at the
     /// content origin plus the anchor; module docs). Read only, for a host that keys the current evaluated value
-    /// (lane SMB-MOTION-IMPLIED-VALUES-1, STU-MOT-038). Unknown layer: `DanglingInput`.
+    /// (lane SMB-MOTION-IMPLIED-VALUES-1, STU-MOT-038). Not the drawn value of a camera or light layer: the active
+    /// camera and the lights take an absent position at the composition centre and read no anchor (`camera_at`,
+    /// `lights_at`), so a host must not key this value for one. Unknown layer: `DanglingInput`.
     pub fn layer_anchor_position(&self, layer_id: &str, tick: i64, cancel: &CancellationToken) -> Result<([f64; 2], [f64; 2]), TemporalError> {
         let l = self
             .find(layer_id)
