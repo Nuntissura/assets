@@ -141,6 +141,8 @@ impl Viewer {
         if self.run().ops().len() == before {
             let outcome = match &result {
                 Ok(_) => Ok(Value::Null),
+                // Review F5 of 2adb7501: a canceled command is a canceled outcome, not a validation failure.
+                Err(r) if r.code == "canceled" => Err("canceled"),
                 Err(_) => Err("command_refused"),
             };
             self.run.command_outcome(row.command_id, outcome);

@@ -26,7 +26,9 @@
 //! Execution: [`Viewer::run_menu_leaf_in`] runs a shell leaf through `Viewer::shell_command` and a catalog leaf through
 //! [`run_catalog`], the executor the drive surface calls for the same command ids, with parameters built from the
 //! selection ([`leaf_params`]); no step is added or dropped beside the command's own, so undo names and selection are
-//! the command's. Attribution is the viewer's run context, the caller's.
+//! the command's. Attribution is the viewer's run context, the caller's. A typed row of the catalog ([`TYPED_COMMANDS`]:
+//! `effect.toggle`, `board.add`; lane SMB-MENU-EFFECT-BOARD-LEAVES-1) runs through `Viewer::run_command`, its one path,
+//! and a refusal keeps the command's own code and detail.
 //!
 //! Requires ([STU-SHL-049]): a conjunction of [`Clause`]s of the twelve closed kinds; [`Clause::parse`] refuses
 //! anything else with a typed code. Reason codes are [STU-SHL-051]'s twelve plus the host additions NEEDS_TOOL and
@@ -34,9 +36,10 @@
 #![deny(clippy::arithmetic_side_effects)]
 
 use super::Viewer;
-use super::commands::leading_code;
+use super::commands::{CommandRefusal, leading_code};
 use super::shell::ShellCommand;
 use hsk_studio_controls::menu::{Availability, AvailabilityState, MenuBar, MenuNode, MenuNodeKind, ReasonCode};
+use hsk_studio_harness_core::action;
 use hsk_studio_harness_core::manual::{DriveParam, viewer_row_of};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -296,10 +299,12 @@ pub struct Profile {
 
 impl Profile {
     /// The profile the open document declares: `artboard` for artboards or a canvas without page spreads,
-    /// `page_spread`, `timeline` for sequences; flags `pixel_canvas`, `vector_network`, `text` from its layer kinds.
-    /// It is the document's own content, so it persists through save and reopen; an undo of the step that added a
-    /// container takes the container away explicitly (not silently, [STU-SHL-048]). Board and site tree containers
-    /// have no document record here yet (never derived). No document: empty.
+    /// `page_spread`, `timeline` for sequences, `board` for a whiteboard document ([STU-WB-001]: `Run::whiteboard_mode`,
+    /// the mode its artboard options entry carries from creation; its boards are artboards, so `artboard` stays; an
+    /// entry that does not parse leaves the container absent); flags `pixel_canvas`, `vector_network`, `text` from its
+    /// layer kinds. It is the document's own content, so it persists through save and reopen; an undo of the step that
+    /// added a container takes the container away explicitly (not silently, [STU-SHL-048]). The site tree container
+    /// has no document record here yet (never derived). No document: empty.
     pub fn of(viewer: &Viewer) -> Profile {
         let mut p = Profile::default();
         let Some(snap) = viewer.run.snapshot() else { return p };
@@ -312,6 +317,9 @@ impl Profile {
         }
         if !doc.sequences.is_empty() {
             p.containers.insert(ContainerKind::Timeline);
+        }
+        if viewer.run.whiteboard_mode().unwrap_or(false) {
+            p.containers.insert(ContainerKind::Board);
         }
         for l in &doc.layers {
             let flag = match l.kind.as_str() {
@@ -334,7 +342,8 @@ impl Profile {
     }
 
     /// The named shape of the signature with [STU-SHL-054]'s tie-break for `{artboard}`: `pixel_canvas` raster,
-    /// `vector_network` vector, `raw_develop` photo, in that order (the creating preset is not recorded yet).
+    /// `vector_network` vector, `raw_develop` photo, in that order (the creating preset is not recorded yet). A
+    /// whiteboard document's `{artboard, board}` is none of the table's seven shapes: `None`.
     pub fn named_shape(&self) -> Option<&'static str> {
         let has = |f: &str| self.flags.contains(f);
         match self.signature().as_slice() {
@@ -501,6 +510,10 @@ pub enum Rule {
     Named(&'static str),
     /// `{name, preset_id}`: the built-in preset that best matches the document ([`new_timeline_preset`]).
     NewTimeline,
+    /// `{layer: <selected>, enabled: <bool>}` with no instance: the layer's whole smart filter stack.
+    SelectedEnabled(bool),
+    /// No parameter: every parameter of the command is optional and the command's own defaults apply.
+    Defaults,
 }
 
 /// One designed leaf that runs a catalog command (a `RUN_COMMANDS` row or a `viewer.<method>` row of the catalog).
@@ -517,7 +530,10 @@ const fn leaf_row(id: &'static str, command: &'static str, rule: Rule, requires:
 }
 
 /// Every catalog leaf (primary appearances only; [`ALIASES`] name the second ones). Add Track… is not here: the spec
-/// declares no defaults for its dialog (lead ruling Q5, dialog pending).
+/// declares no defaults for its dialog (lead ruling Q5, dialog pending). EFFECTS > Effect Stack > Disable All Effects
+/// runs `effect.toggle` on the selected layer's whole stack: a recorded reading of the label ([STU-SHL-031] lists the
+/// leaf, [STU-FX-007] the toggle command; the spec does not map one to the other). DOCUMENT > Boards > New Board runs
+/// `board.add` only where board commands run: `container:board` ([`Profile::of`]).
 pub const LEAVES: &[Leaf] = &[
     leaf_row("studio.select.deselect", "layer.select", Rule::Deselect, "selection:>=1"),
     leaf_row("studio.select.navigate_selection.first_object", "layer.select", Rule::SelectFirst, "doc_feature:layers"),
@@ -533,6 +549,8 @@ pub const LEAVES: &[Leaf] = &[
     leaf_row("studio.object.layer.duplicate_layer", "layer.duplicate_layer", Rule::Selected, "selection:>=1"),
     leaf_row("studio.object.layer.delete_layer", "layer.delete_layer", Rule::Selected, "selection:>=1"),
     leaf_row("studio.motion.timeline_doc.new_timeline", "video.project_new_sequence", Rule::NewTimeline, "mode:edit"),
+    leaf_row("studio.effects.effect_stack.disable_all_effects", "effect.toggle", Rule::SelectedEnabled(false), "selection:>=1"),
+    leaf_row("studio.document.boards.new_board", "board.add", Rule::Defaults, "container:board"),
 ];
 
 /// Second appearances of a command (MENU-INV-2): (alias leaf, primary leaf). An alias shows its primary's record and
@@ -628,7 +646,7 @@ pub fn leaf_params(viewer: &Viewer, leaf: &Leaf, state: &MenuState) -> Result<BT
         Rule::SelectBelow => {
             p.insert("layer".into(), pick(at.and_then(|i| i.checked_add(1)))?);
         }
-        Rule::Deselect => {}
+        Rule::Deselect | Rule::Defaults => {}
         Rule::Selected => {
             p.insert("layer".into(), sel()?);
         }
@@ -654,6 +672,10 @@ pub fn leaf_params(viewer: &Viewer, leaf: &Leaf, state: &MenuState) -> Result<BT
             p.insert("name".into(), "Timeline".into());
             p.insert("preset_id".into(), new_timeline_preset(viewer).ok_or_else(|| MenuRefusal::new("no_matching_preset"))?);
         }
+        Rule::SelectedEnabled(on) => {
+            p.insert("layer".into(), sel()?);
+            p.insert("enabled".into(), on.to_string());
+        }
     }
     Ok(p)
 }
@@ -666,12 +688,32 @@ pub struct CatalogRefusal {
 }
 
 /// The command ids [`run_catalog`] runs (the drive surface routes the same ids here).
-pub const CATALOG_COMMANDS: [&str; 10] =
-    ["layer.select", "layer.new_raster_layer", "layer.duplicate_layer", "layer.delete_layer", "layer.shift_layer", "layer.ungroup", "layer.group_layers", "layer.set_visible", "video.project_new_sequence", "video.project_add_tracks"];
+pub const CATALOG_COMMANDS: [&str; 12] = [
+    "layer.select",
+    "layer.new_raster_layer",
+    "layer.duplicate_layer",
+    "layer.delete_layer",
+    "layer.shift_layer",
+    "layer.ungroup",
+    "layer.group_layers",
+    "layer.set_visible",
+    "video.project_new_sequence",
+    "video.project_add_tracks",
+    "effect.toggle",
+    "board.add",
+];
+
+/// The [`CATALOG_COMMANDS`] that are typed rows of the catalog (`action::command`, surface Viewer): the executor runs
+/// them through `Viewer::run_command` (the row's decoder, its one undo step, its record), never a second implementation.
+pub const TYPED_COMMANDS: [&str; 2] = ["effect.toggle", "board.add"];
 
 fn declared(command_id: &str) -> Vec<(&'static str, &'static str, bool)> {
     if command_id == "layer.set_visible" {
         return vec![("layer", "text", true), ("visible", "boolean", true)];
+    }
+    if TYPED_COMMANDS.contains(&command_id) {
+        // A typed row declares its own parameters.
+        return action::command(command_id).map(|r| r.parameters.iter().map(|p| (p.key, p.shape, p.required)).collect()).unwrap_or_default();
     }
     viewer_row_of(command_id).map(|r| r.params.iter().map(|p: &DriveParam| (p.key, p.kind, p.required)).collect()).unwrap_or_default()
 }
@@ -679,8 +721,24 @@ fn declared(command_id: &str) -> Vec<(&'static str, &'static str, bool)> {
 /// THE executor of the catalog commands menus run ([`CATALOG_COMMANDS`]), shared with the drive surface: one place
 /// checks the declared parameters (`parameter_unknown`, `parameter_missing`, `parameter_invalid` with the drive
 /// surface's detail) and calls the command's Viewer method. `None`: not one of these commands. `Some(Ok(Err(message)))`:
-/// the command's own refusal text. `layer.set_visible` answers the new revision, the rest what their method returns.
+/// the command's own refusal text (a typed row's: `<code>: <detail>`). `layer.set_visible` answers the new revision,
+/// the rest what their method or typed row returns.
 pub fn run_catalog(viewer: &mut Viewer, command_id: &str, params: &BTreeMap<String, String>) -> Option<Result<Result<Value, String>, CatalogRefusal>> {
+    let text = |e: Refused| match e {
+        Refused::Text(message) => message,
+        Refused::Typed(r) => format!("{}: {}", r.code, r.detail),
+    };
+    execute(viewer, command_id, params).map(|checked| checked.map(|ran| ran.map_err(text)))
+}
+
+/// How a catalog command refused: a Viewer method's refusal text, or a typed row's refusal (its own code and detail).
+enum Refused {
+    Text(String),
+    Typed(CommandRefusal),
+}
+
+/// [`run_catalog`] with the refusal as the command gave it (the menu path keeps a typed row's code).
+fn execute(viewer: &mut Viewer, command_id: &str, params: &BTreeMap<String, String>) -> Option<Result<Result<Value, Refused>, CatalogRefusal>> {
     if !CATALOG_COMMANDS.contains(&command_id) {
         return None;
     }
@@ -705,8 +763,8 @@ pub fn run_catalog(viewer: &mut Viewer, command_id: &str, params: &BTreeMap<Stri
         }
         Ok(t.split(',').filter(|s| !s.is_empty()).map(str::to_string).collect())
     };
-    let into = |r: Result<String, String>| r.map(Value::String);
-    let num = |r: Result<u64, String>| r.map(Value::from);
+    let into = |r: Result<String, String>| r.map(Value::String).map_err(Refused::Text);
+    let num = |r: Result<u64, String>| r.map(Value::from).map_err(Refused::Text);
     Some(Ok(match command_id {
         "layer.select" => {
             viewer.select(params.get("layer").cloned());
@@ -729,13 +787,18 @@ pub fn run_catalog(viewer: &mut Viewer, command_id: &str, params: &BTreeMap<Stri
             Err(e) => return Some(Err(e)),
         },
         "video.project_new_sequence" => into(viewer.project_new_sequence(text("name"), text("preset_id"))),
+        id if TYPED_COMMANDS.contains(&id) => {
+            // Text values, the drive surface's form: the row's decoder reads them.
+            let map: serde_json::Map<String, Value> = params.iter().map(|(k, v)| (k.clone(), Value::String(v.clone()))).collect();
+            viewer.run_command(id, &map).map_err(Refused::Typed)
+        }
         _ => {
             let kinds = ["video", "audio", "caption", "submix"];
             let Some(kind) = kinds.iter().find(|k| **k == text("kind")).and_then(|k| super::project::track_kind(k)) else {
                 return refuse("parameter_invalid", json!({"key": "kind", "expected": kinds.join("|")}));
             };
             match list("names", "JSON list of strings") {
-                Ok(names) => viewer.project_add_tracks(text("sequence_id"), kind, &names).map(Value::from),
+                Ok(names) => viewer.project_add_tracks(text("sequence_id"), kind, &names).map(Value::from).map_err(Refused::Text),
                 Err(e) => return Some(Err(e)),
             }
         }
@@ -794,7 +857,6 @@ pub const PALETTE_ONLY: &[(&str, Unreached)] = &[
     ("audio.out_state", Unreached::MenuPathPending),
     ("audio.out_transport", Unreached::MenuPathPending),
     ("audio.waveform_open_clip", Unreached::MenuPathPending),
-    ("board.add", Unreached::MenuPathPending),
     ("board.connector.create", Unreached::MenuPathPending),
     ("board.connector.set", Unreached::MenuPathPending),
     ("board.export_png", Unreached::MenuPathPending),
@@ -933,7 +995,6 @@ pub const PALETTE_ONLY: &[(&str, Unreached)] = &[
     ("effect.read", Unreached::NoMenuHome),
     ("effect.remove", Unreached::MenuPathPending),
     ("effect.reorder", Unreached::MenuPathPending),
-    ("effect.toggle", Unreached::MenuPathPending),
     ("effect.update", Unreached::MenuPathPending),
     ("export.recipe_delete", Unreached::MenuPathPending),
     ("export.recipe_save", Unreached::MenuPathPending),
@@ -3408,7 +3469,7 @@ impl Viewer {
 
     /// Runs leaf `id` of `bar` (the evaluation the host rendered, MENU-INV-4): a node that is not available is refused
     /// with its record and runs nothing; an alias runs its primary; a shell leaf runs `Viewer::shell_command`; a catalog
-    /// leaf runs [`run_catalog`] with [`leaf_params`].
+    /// leaf runs the executor of [`run_catalog`] with [`leaf_params`].
     pub fn run_menu_leaf_in(&mut self, bar: &MenuBar, state: &MenuState, id: &str) -> Result<MenuRun, Box<MenuRefusal>> {
         let node = bar.find(id).ok_or_else(|| MenuRefusal::new("menu_node_unknown"))?;
         if node.kind != MenuNodeKind::Item {
@@ -3427,8 +3488,11 @@ impl Viewer {
             (target.clone(), BTreeMap::new(), self.shell_command(cmd).map(|()| Value::Null))
         } else if let Some(l) = leaf(&target) {
             let params = leaf_params(self, l, state).map_err(|e| Box::new(MenuRefusal { command: Some(l.command.to_owned()), ..*e }))?;
-            match run_catalog(self, l.command, &params) {
-                Some(Ok(r)) => (l.command.to_owned(), params, r),
+            match execute(self, l.command, &params) {
+                Some(Ok(Ok(value))) => (l.command.to_owned(), params, Ok(value)),
+                Some(Ok(Err(Refused::Text(message)))) => (l.command.to_owned(), params, Err(message)),
+                // A typed row's refusal is the command's own: its code and detail, as `Viewer::run_command` gave them.
+                Some(Ok(Err(Refused::Typed(r)))) => return Err(Box::new(MenuRefusal { code: r.code, availability: None, command: Some(l.command.to_owned()), detail: r.detail })),
                 Some(Err(e)) => return Err(Box::new(MenuRefusal { code: e.code.to_owned(), availability: None, command: Some(l.command.to_owned()), detail: e.detail })),
                 None => return Err(MenuRefusal::new("menu_not_runnable")),
             }
