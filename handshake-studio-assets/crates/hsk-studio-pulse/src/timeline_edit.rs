@@ -451,7 +451,9 @@ impl EditProposal {
     /// clips no longer abutting, a handle now short) or gone with their removed clip. Listed, never
     /// silently lost (tests `every_transition_an_edit_takes_out_is_listed_as_dropped`,
     /// `a_transition_that_leaves_with_its_outgoing_clip_is_listed`); undo restores them. A transition
-    /// set or cleared by name is not listed.
+    /// set or cleared by name is not listed. A cut the edit left as it was (both clips moved by one delta,
+    /// or neither) keeps its transition when only an unknown source length stands against it (test
+    /// `a_group_move_of_both_clips_keeps_their_transition_whatever_the_extent_r56_m7`).
     pub fn dropped_transitions(&self) -> &[String] {
         &self.dropped_transitions
     }
@@ -1494,7 +1496,9 @@ pub fn plan_timeline_revert(
 }
 
 /// Shared one-step transaction: stale-revision gate, edit, (with `carry`) removal of transitions
-/// that no longer play, Folio validation at revision + 1, change list, footprints and the inverse.
+/// that no longer play, except where the edit left the cut as it was and only an unknown source length
+/// stands against it ([`keep_unchanged_cuts`]), Folio validation at revision + 1, change list,
+/// footprints and the inverse.
 pub(crate) fn propose(
     snapshot: &Snapshot,
     sequence_id: &str,
@@ -1521,7 +1525,9 @@ pub(crate) fn propose(
     reads.add(sequence_id);
     let mut edited = edit(old, &mut reads)?;
     let dropped_transitions = if carry {
+        let unchanged = unchanged_cuts(old, &edited, ctx.cancel)?;
         let mut dropped = crate::transition::prune_transitions(&mut edited, ctx.extents, ctx.cancel)?;
+        keep_unchanged_cuts(old, &mut edited, &mut dropped, &unchanged, ctx)?;
         left_with_their_clips(old, &edited, &mut dropped);
         dropped
     } else {
@@ -1569,6 +1575,127 @@ pub(crate) fn propose(
         inverse,
         dropped_transitions,
         removed_markers,
+    })
+}
+
+/// Where a cut the edit left as it was stands: its outgoing clip's `(track, clip)` index before and after.
+#[derive(Clone, Copy)]
+struct UnchangedCut {
+    before: (usize, usize),
+    after: (usize, usize),
+}
+
+/// The cuts an edit left as they were (F-R56-12), by transition id: a tail transition of `edited` whose
+/// outgoing clip held the same record in `old`, with the same incoming clip right after it on a track of
+/// the same kind, abutting before and after, each clip reading what it read (source, window, duration,
+/// speed, retime). A move of both clips by one delta, or no move, leaves such a cut, and its handles are
+/// what they were before the edit.
+fn unchanged_cuts(
+    old: &StudioSequence,
+    edited: &StudioSequence,
+    cancel: &CancellationToken,
+) -> Result<BTreeMap<String, UnchangedCut>> {
+    let mut out = BTreeMap::new();
+    if old.frame_rate != edited.frame_rate {
+        return Ok(out);
+    }
+    let mut tails: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    for (t, track) in old.tracks.iter().enumerate() {
+        cancel.check()?;
+        for (c, clip) in track.clips.iter().enumerate() {
+            if let Some(tr) = &clip.transitions.tail {
+                tails.insert(tr.transition_id.as_str(), (t, c));
+            }
+        }
+    }
+    if tails.is_empty() {
+        return Ok(out);
+    }
+    let reads_alike = |a: &StudioClip, b: &StudioClip| {
+        a.clip_id == b.clip_id
+            && a.source_ref == b.source_ref
+            && a.source_in == b.source_in
+            && a.source_out == b.source_out
+            && a.duration == b.duration
+            && a.speed == b.speed
+            && a.retime == b.retime
+    };
+    let abut = |a: &StudioClip, b: &StudioClip| a.timeline_end() == Some(b.timeline_start);
+    for (nt, track) in edited.tracks.iter().enumerate() {
+        cancel.check()?;
+        for (nc, pair) in track.clips.windows(2).enumerate() {
+            let (outgoing, incoming) = (&pair[0], &pair[1]);
+            let Some(tr) = &outgoing.transitions.tail else {
+                continue;
+            };
+            let Some(&(t, c)) = tails.get(tr.transition_id.as_str()) else {
+                continue;
+            };
+            let before = &old.tracks[t];
+            let Some(was_incoming) = before.clips.get(c.saturating_add(1)) else {
+                continue;
+            };
+            let was_outgoing = &before.clips[c];
+            if before.kind == track.kind
+                && was_outgoing.transitions.tail.as_ref() == Some(tr)
+                && reads_alike(was_outgoing, outgoing)
+                && reads_alike(was_incoming, incoming)
+                && abut(was_outgoing, was_incoming)
+                && abut(outgoing, incoming)
+            {
+                out.insert(tr.transition_id.clone(), UnchangedCut { before: (t, c), after: (nt, nc) });
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Puts back a transition pruning took from a cut the edit left as it was ([`unchanged_cuts`]) when the
+/// one reason was a source length nobody knows (`source_extent_unknown`): its handles are what they were
+/// before the edit, so the edit gives no new reason to end it, whatever the extents (F-R56-12; test
+/// `a_group_move_of_both_clips_keeps_their_transition_whatever_the_extent_r56_m7`). A known shortfall, a
+/// placement error or an overlap with a transition that stays still ends it, listed as before.
+fn keep_unchanged_cuts(
+    old: &StudioSequence,
+    edited: &mut StudioSequence,
+    dropped: &mut Vec<String>,
+    unchanged: &BTreeMap<String, UnchangedCut>,
+    ctx: &EditContext,
+) -> Result<()> {
+    if unchanged.is_empty() || dropped.is_empty() {
+        return Ok(());
+    }
+    let mut still = Vec::with_capacity(dropped.len());
+    for id in std::mem::take(dropped) {
+        ctx.cancel.check()?;
+        let Some(cut) = unchanged.get(&id) else {
+            still.push(id);
+            continue;
+        };
+        let ((bt, bc), (t, c)) = (cut.before, cut.after);
+        edited.tracks[t].clips[c].transitions.tail = old.tracks[bt].clips[bc].transitions.tail.clone();
+        let keep = match crate::transition::check_at(edited, t, c, ctx.extents) {
+            Err(PulseError::SourceExtentUnknown) => crate::transition::placement_at(edited, t, c)
+                .is_ok_and(|p| !overlaps_a_neighbour(edited, t, c, p.span)),
+            Err(PulseError::Canceled) => return Err(PulseError::Canceled),
+            _ => false,
+        };
+        if !keep {
+            edited.tracks[t].clips[c].transitions.tail = None;
+            still.push(id);
+        }
+    }
+    *dropped = still;
+    Ok(())
+}
+
+/// Whether `span`, the transition at the cut after clip `c` of track `t`, overlaps the transition at the
+/// cut before that clip or the one after the next: the only two a placement inside both clips can meet.
+fn overlaps_a_neighbour(seq: &StudioSequence, t: usize, c: usize, span: TickRange) -> bool {
+    let clips = &seq.tracks[t].clips;
+    [c.checked_sub(1), c.checked_add(1)].into_iter().flatten().any(|n| {
+        clips.get(n).is_some_and(|clip| clip.transitions.tail.is_some())
+            && crate::transition::placement_at(seq, t, n).is_ok_and(|p| p.span.overlaps(span))
     })
 }
 

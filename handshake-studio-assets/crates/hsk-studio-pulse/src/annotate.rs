@@ -590,28 +590,75 @@ pub fn sequence_appearing_markers(
     Ok(out)
 }
 
-/// Playhead navigation (STU-VID-035): the first marker start strictly after `after`.
+/// Where the program monitor's playhead stands after a scrub to `tick` (`PlaybackScheduler::scrub`): the
+/// start of the frame holding it on the sequence's frame grid, clamped into `range`, never before the range's
+/// start. An empty range answers its start; a sequence with no frame grid answers the clamped tick.
+fn landing(sequence: &StudioSequence, tick: Ticks, range: TickRange) -> Ticks {
+    let tpf = sequence
+        .frame_rate
+        .accord()
+        .map_or(sequence.frame_rate.ticks_per_frame, |r| r.ticks_per_frame());
+    let (start, end) = (range.start().value(), range.end().value());
+    let Some(last) = end.checked_sub(1).filter(|l| *l >= start) else {
+        return range.start();
+    };
+    let clamped = tick.value().clamp(start, last);
+    let frame = clamped
+        .checked_div(tpf)
+        .and_then(|f| f.checked_mul(tpf))
+        .unwrap_or(clamped);
+    Ticks::new(frame.max(start))
+}
+
+/// Playhead navigation (STU-VID-035), compared on the presented frame grid (F-PR59-2): the first marker
+/// start the playhead lands later than `after` for, the landing being the frame holding the marker,
+/// clamped into the sequence's play range ([`play_range`]), as the program monitor's scrub puts it. A
+/// marker on the frame the playhead is on, off the grid inside it, or past the range's end is not next, so
+/// a press always moves the playhead or answers `None` (test
+/// `next_and_previous_marker_move_the_playhead_or_answer_none_r59_c5`). The marker start is returned.
 pub fn next_marker(
     sequence: &StudioSequence,
     after: Ticks,
     cancel: &CancellationToken,
 ) -> Result<Option<Ticks>> {
-    Ok(marker_spans(sequence, cancel)?
-        .into_iter()
-        .map(|(_, span)| span.start())
-        .find(|start| *start > after))
+    next_marker_in(sequence, after, play_range(sequence)?, cancel)
 }
 
-/// Playhead navigation (STU-VID-035): the last marker start strictly before `before`.
-pub fn prev_marker(
+/// [`next_marker`] within `range`, the range the playhead is clamped into: the play range, or the span
+/// being played (in to out while playing it). The program monitor passes its scheduler's.
+pub fn next_marker_in(
     sequence: &StudioSequence,
-    before: Ticks,
+    after: Ticks,
+    range: TickRange,
     cancel: &CancellationToken,
 ) -> Result<Option<Ticks>> {
     Ok(marker_spans(sequence, cancel)?
         .into_iter()
         .map(|(_, span)| span.start())
-        .rfind(|start| *start < before))
+        .find(|start| landing(sequence, *start, range) > after))
+}
+
+/// Playhead navigation (STU-VID-035), compared on the presented frame grid: the last marker start the
+/// playhead lands earlier than `before` for (landing as in [`next_marker`]).
+pub fn prev_marker(
+    sequence: &StudioSequence,
+    before: Ticks,
+    cancel: &CancellationToken,
+) -> Result<Option<Ticks>> {
+    prev_marker_in(sequence, before, play_range(sequence)?, cancel)
+}
+
+/// [`prev_marker`] within `range` (as [`next_marker_in`]).
+pub fn prev_marker_in(
+    sequence: &StudioSequence,
+    before: Ticks,
+    range: TickRange,
+    cancel: &CancellationToken,
+) -> Result<Option<Ticks>> {
+    Ok(marker_spans(sequence, cancel)?
+        .into_iter()
+        .map(|(_, span)| span.start())
+        .rfind(|start| landing(sequence, *start, range) < before))
 }
 
 /// The span playback and export scope to: the work area when set, else `[0, duration)`.
