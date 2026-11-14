@@ -18,7 +18,8 @@
 //!   `cmd.tlnav.reveal.nested.sequence`, the explicit reveal command): the timeline and the program
 //!   monitor switch to the nested sequence, the playhead mapped into it (the nested frame the program
 //!   monitor shows at the playhead, through its own `frame_layers_on_grids` step, F-R58-6; the
-//!   continuous source tick for a clip it draws no picture of; else 0); the sequence left goes on the
+//!   continuous source tick for a clip it draws no picture of; else 0; where the monitor refuses the
+//!   frame, Open Nested refuses with the monitor's code and nothing changes); the sequence left goes on the
 //!   back stack (`state_json()["timeline"]
 //!   ["nest_back"]`, the toolbar shows the path). **Back to Parent** returns to it with its
 //!   playhead.
@@ -383,7 +384,7 @@ impl Viewer {
         // the nested sequence opens at 0.
         let inside = playhead.filter(|p| clip.timeline_start <= *p && clip.timeline_end().is_some_and(|e| *p < e));
         let mapped = match (inside, self.run.snapshot()) {
-            (Some(p), Some(s)) => self.nested_tick_shown(&s.document().sequences, &parent, clip, p),
+            (Some(p), Some(s)) => self.nested_tick_shown(&s.document().sequences, &parent, clip, p)?,
             _ => Ticks::new(0),
         };
         let target = sequence_id.clone();
@@ -399,21 +400,21 @@ impl Viewer {
     /// (F-R58-6): the tick pulse `frame_layers_nested` enters the nested sequence at, read by its own step
     /// for one level, `frame_layers_on_grids` with the nested sequence's grid and `NestedExtents` over the
     /// monitor's source lengths (test `open_nested_lands_on_the_nested_frame_the_program_monitor_shows_r58_v1`).
-    /// A clip the monitor draws no picture of there (on an audio track, a disabled clip or track, a frame
-    /// the monitor refuses) keeps the continuous mapping `clip_source_at`, the way its sound plays; 0 when
-    /// that fails too.
-    fn nested_tick_shown(&self, sequences: &[StudioSequence], parent: &StudioSequence, clip: &folio::StudioClip, playhead: Ticks) -> Ticks {
+    /// A clip the monitor draws no picture of there (on an audio track, a disabled clip or track) keeps the
+    /// continuous mapping `clip_source_at`, the way its sound plays; 0 when that fails too. A frame the
+    /// monitor refuses (any layer of the parent frame, say a dissolve past its cut with no handle) is a typed
+    /// refusal with pulse's code, not that mapping: it is one frame past the picture for a reversed clip
+    /// (test `open_nested_refuses_where_the_program_monitor_refuses_the_frame_r58_v1_f5`).
+    fn nested_tick_shown(&self, sequences: &[StudioSequence], parent: &StudioSequence, clip: &folio::StudioClip, playhead: Ticks) -> Result<Ticks, String> {
         let unknown = hsk_studio_pulse::UnknownExtents;
         let media: &dyn SourceExtents = match self.monitor.as_ref() {
             Some(m) => m.extents.as_ref(),
             None => &unknown,
         };
         let ext = NestedExtents::new(sequences, media);
-        let shown = frame_layers_on_grids(parent, playhead, &ext, &NestedGrid(sequences), self.cancel)
-            .ok()
-            .and_then(|layers| layers.into_iter().find(|l| l.clip_id == clip.clip_id))
-            .map(|l| l.source_tick);
-        shown.or_else(|| clip_source_at(clip, playhead, &ext, true).ok().map(|(t, _)| t)).unwrap_or(Ticks::new(0))
+        let layers = frame_layers_on_grids(parent, playhead, &ext, &NestedGrid(sequences), self.cancel).map_err(|e| e.code().to_owned())?;
+        let shown = layers.into_iter().find(|l| l.clip_id == clip.clip_id).map(|l| l.source_tick);
+        Ok(shown.or_else(|| clip_source_at(clip, playhead, &ext, true).ok().map(|(t, _)| t)).unwrap_or(Ticks::new(0)))
     }
 
     fn timeline_back_to_parent(&mut self) -> Result<(), String> {
