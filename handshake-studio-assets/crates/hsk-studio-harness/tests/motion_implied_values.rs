@@ -508,14 +508,14 @@ mod renderer {
         new_comp(&mut v, "inner", 40, 20);
         add(&mut v, json!({"composition_id": "main", "kind": "existing", "layer_id": paper}));
         add(&mut v, json!({"composition_id": "main", "kind": "existing", "layer_id": mask}));
-        let null = add(&mut v, json!({"composition_id": "main", "kind": "null"}));
+        let ctrl = add(&mut v, json!({"composition_id": "main", "kind": "null"}));
         add(&mut v, json!({"composition_id": "inner", "kind": "existing", "layer_id": nested}));
         let pre = add(&mut v, json!({"composition_id": "main", "kind": "precomp", "source_composition_id": "inner"}));
         let camera = add(&mut v, json!({"composition_id": "main", "kind": "camera"}));
-        vcmd(&mut v, "composition.set_parent", json!({"layer_id": paper, "parent": null}));
+        vcmd(&mut v, "composition.set_parent", json!({"layer_id": paper, "parent": ctrl}));
         vcmd(&mut v, "composition.set_track_matte", json!({"layer_id": paper, "source_layer_id": mask, "mode": "alpha"}));
         // Scale and rotation pivot on the anchor; the null's move the parented raster.
-        for id in [&paper, &null, &pre] {
+        for id in [&paper, &ctrl, &pre] {
             vcmd(&mut v, "property.set_value", json!({"layer_id": id, "property": "scale", "value": [50.0, 75.0]}));
             vcmd(&mut v, "property.set_value", json!({"layer_id": id, "property": "rotation", "value": [30.0]}));
         }
@@ -523,8 +523,8 @@ mod renderer {
         assert!(want.iter().all(|f| f.iter().any(|(id, _)| id == &paper)), "the parented raster draws: {want:?}");
         let cancel = CancellationToken::default();
         let full = full_source(&v, "main");
-        let implied: Vec<([f64; 2], [f64; 2])> = [&paper, &null, &pre].iter().map(|id| full.layer_anchor_position(id, S as i64, &cancel).unwrap()).collect();
-        for (id, (anchor, position)) in [&paper, &null, &pre].into_iter().zip(&implied) {
+        let implied: Vec<([f64; 2], [f64; 2])> = [&paper, &ctrl, &pre].iter().map(|id| full.layer_anchor_position(id, S as i64, &cancel).unwrap()).collect();
+        for (id, (anchor, position)) in [&paper, &ctrl, &pre].into_iter().zip(&implied) {
             vcmd(&mut v, "property.enable_animation", json!({"layer_id": id, "property": "position", "time": S}));
             vcmd(&mut v, "property.enable_animation", json!({"layer_id": id, "property": "anchor", "time": S}));
             for (property, value) in [("anchor", anchor), ("position", position)] {
