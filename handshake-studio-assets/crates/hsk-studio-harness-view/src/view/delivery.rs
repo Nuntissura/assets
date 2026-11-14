@@ -63,7 +63,9 @@ use super::timeline_export::composition::{PngModule, PngSequenceReceipt, run_png
 use super::timeline_export::render_queue::{RenderQueueBuild, TemporalScenes, check_item_outputs, records_render_queue_build};
 use super::timeline_export::{admitted_export_queue, recipe_record};
 use hsk_studio_accord::CancellationToken;
-use hsk_studio_composite::{ScenePixels, TileInfo, TileInfoSource};
+use hsk_studio_composite::temporal::composition::{CompositionInput, CompositionTemporalSource};
+use hsk_studio_composite::{RenderInputs, ScenePixels, TileInfo, TileInfoSource};
+use hsk_studio_harness_core::harness::motion_commands::ImpliedValues;
 use hsk_studio_folio::{self as folio, StudioCompositionRecords, StudioMotionRecords, TileRef};
 use hsk_studio_pigment::render_plan::{AlphaConvention, ColourTag, SampleFormat, TilePlanes};
 use hsk_studio_reel::{ExportHandle, ExportReceipt};
@@ -326,6 +328,61 @@ impl folio::Resolver for Resolved {
 /// The working space the static renderer tags document tiles with (`render.rs`).
 fn working_space() -> ColourTag {
     ColourTag { profile_sha256: hsk_studio_prism::profile_hash(hsk_studio_prism::WORKING_PROFILE_LINEAR_SRGB), blend_space: hsk_studio_composite::BlendSpace::LinearLight }
+}
+
+/// The implied-value port `Viewer::motion_command` gives `Run::motion_command_with` (lane SMB-MOTION-IMPLIED-VALUES-1,
+/// STU-MOT-038; harness-core `motion_commands` module docs): the anchor and position composite's evaluator draws
+/// the layer with (`CompositionTemporalSource::layer_anchor_position`, an absent stream at its implied value),
+/// read the render-queue way (the open document's tiles, [`DocumentTiles`]; the session-resolved references; no
+/// prepared inputs). The source's root is the layer's own composition holding that layer alone: the implied
+/// anchor and position read only the layer's own content and streams, so a sibling the render-queue reading
+/// cannot build (a document text layer, a primitive adjustment layer) never refuses another layer's value; the
+/// layer's parent and matte references go with the siblings, and a precomposition keeps its nested
+/// composition's size without its layers. Motion records and glyphs are not read (they move no layer). A layer
+/// whose own content that reading cannot build is refused with the composite code (`canceled` on a cancel).
+pub(super) struct ImpliedFromComposite<'a> {
+    pub(super) assets: &'a super::render::Assets,
+}
+
+impl ImpliedValues for ImpliedFromComposite<'_> {
+    fn evaluate(&self, snapshot: &folio::Snapshot, records: &StudioCompositionRecords, composition_id: &str, layer_id: &str, tick: i64, cancel: &CancellationToken) -> Result<([f64; 2], [f64; 2]), &'static str> {
+        let alone = layer_alone(records, composition_id, layer_id).ok_or("composition_layer_not_found")?;
+        let tiles = DocumentTiles::of(snapshot.document(), &alone, self.assets).map_err(|e| e.code)?;
+        let space = working_space();
+        let input = CompositionInput {
+            snapshot,
+            expected_revision: snapshot.document().revision,
+            records: &alone,
+            composition_id,
+            budget: folio::Budget::default(),
+            resolver: &Resolved,
+            blend_space: space.blend_space,
+            info: &tiles,
+            space,
+            inputs: RenderInputs::default(),
+        };
+        // The port's contract names a cancel `canceled` (composite's own code is `composite_canceled`).
+        let code = |e: hsk_studio_composite::temporal::TemporalError| if cancel.check().is_err() { "canceled" } else { e.code() };
+        let source = CompositionTemporalSource::new(&input, cancel).map_err(code)?;
+        source.layer_anchor_position(layer_id, tick, cancel).map_err(code)
+    }
+}
+
+/// `records` reduced to composition `composition_id` holding layer `layer_id` alone (its parent and matte
+/// references dropped) and, for a precomposition layer, its nested composition without layers
+/// ([`ImpliedFromComposite`]); `None` when that composition does not hold the layer.
+fn layer_alone(records: &StudioCompositionRecords, composition_id: &str, layer_id: &str) -> Option<StudioCompositionRecords> {
+    let comp = records.composition(composition_id)?;
+    let mut layer = comp.layer(layer_id)?.clone();
+    layer.parent = None;
+    layer.track_matte = None;
+    let mut out = StudioCompositionRecords::new(records.document_id.clone());
+    if let Some(p) = &layer.precomp {
+        let nested = records.composition(&p.composition_id)?;
+        out.compositions.push(folio::StudioComposition { layers: Vec::new(), ..nested.clone() });
+    }
+    out.compositions.push(folio::StudioComposition { layers: vec![layer], ..comp.clone() });
+    Some(out)
 }
 
 /// The settlement JSON of a PNG module.

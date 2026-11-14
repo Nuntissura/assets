@@ -692,3 +692,34 @@ fn time_remap_replaces_the_stretch_source_time() {
         assert!(matches!(missing, Err(TemporalError::Composite(CompositeError::DanglingInput(_)))));
     });
 }
+
+/// Lane SMB-MOTION-IMPLIED-VALUES-1: `layer_anchor_position` is the transform group the scene draws a root layer
+/// with: an absent anchor at the content centre (`(0, 0)` without content), an absent position at the content
+/// origin plus the anchor, a stream's sample otherwise. Hand-computed from the fixture's tiles and streams.
+#[test]
+fn layer_anchor_position_is_the_transform_group_the_scene_draws() {
+    let pixels = Pixels::fixture();
+    let cancel = CancellationToken::default();
+    let src = source_from(&document(), &records(), &pixels).unwrap();
+    // Layer 2 (one 8x6 tile, static position (12, 9), no anchor); layer 3 (6x6, position keyed to (15.5, 12.25)).
+    assert_eq!(src.layer_anchor_position(&identity("SLYR", 2), f(5) as i64, &cancel).unwrap(), ([4.0, 3.0], [12.0, 9.0]));
+    assert_eq!(src.layer_anchor_position(&identity("SLYR", 3), f(10) as i64, &cancel).unwrap(), ([3.0, 3.0], [15.5, 12.25]));
+    // No stream at all: the authored placement (position = origin + anchor), the scene's pure translation by 0.
+    let mut rec = records();
+    rec["compositions"][0]["layers"][1]["streams"] = json!([]);
+    let bare = source_from(&document(), &rec, &pixels).unwrap();
+    assert_eq!(bare.layer_anchor_position(&identity("SLYR", 2), 0, &cancel).unwrap(), ([4.0, 3.0], [4.0, 3.0]));
+    let drawn = bare.scene_at(0, &cancel).unwrap().layers.into_iter().find(|l| l.layer_id == identity("SLYR", 2)).unwrap();
+    near(&drawn.matrix, &Affine2::from_parts(4.0, 3.0, 1.0, 1.0, 0.0, 0.0, 0.0));
+    // Composition 2: the anchor stream of layer 7 at frame 10, and the content-less null layer 6.
+    let parented = source_of(&document(), &records(), &pixels, &scenes::composition2_id()).unwrap();
+    assert_eq!(parented.layer_anchor_position(&identity("SLYR", 7), f(10) as i64, &cancel).unwrap(), ([6.0, 4.0], [2.0, 1.0]));
+    assert_eq!(parented.layer_anchor_position(&identity("SLYR", 6), 0, &cancel).unwrap(), ([0.0, 0.0], [16.0, 12.0]));
+    // A precomposition's content is its nested composition (12 x 10).
+    let outer = source_of(&document(), &records(), &pixels, &scenes::composition3_id()).unwrap();
+    assert_eq!(outer.layer_anchor_position(&identity("SLYR", 8), 0, &cancel).unwrap(), ([6.0, 5.0], [16.0, 12.0]));
+    // Root layers only.
+    for missing in [identity("SLYR", 7), "missing".to_string()] {
+        assert!(matches!(src.layer_anchor_position(&missing, 0, &cancel), Err(TemporalError::Composite(CompositeError::DanglingInput(_)))), "{missing}");
+    }
+}

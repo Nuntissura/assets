@@ -1428,6 +1428,19 @@ impl CompositionTemporalSource {
         self.layer_source(l, tick, &CancellationToken::default())
     }
 
+    /// The sampled anchor (layer space) and position (the parent's space, composition pixels without a parent)
+    /// of root-composition layer `layer_id` at `tick`: the transform group every frame of this source draws the
+    /// layer with, an absent stream at its implied value (the anchor at the content centre, the position at the
+    /// content origin plus the anchor; module docs). Read only, for a host that keys the current evaluated value
+    /// (lane SMB-MOTION-IMPLIED-VALUES-1, STU-MOT-038). Unknown layer: `DanglingInput`.
+    pub fn layer_anchor_position(&self, layer_id: &str, tick: i64, cancel: &CancellationToken) -> Result<([f64; 2], [f64; 2]), TemporalError> {
+        let l = self
+            .find(layer_id)
+            .ok_or_else(|| CompositeError::DanglingInput(layer_id.to_owned()))?;
+        let Parts { anchor, position, .. } = Self::transform_parts(l, tick, cancel)?;
+        Ok((anchor, position))
+    }
+
     /// Attaches a time remap to layer `layer_id` of any reached composition (STU-MOT-045: the
     /// `time_remap` property's value at a composition tick is the source time; out-of-range values
     /// clamp to the first or last frame). With a remap the layer's source tick is the remap's

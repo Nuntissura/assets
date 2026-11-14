@@ -195,15 +195,24 @@ fn key(time: u64, value: Vec<f64>) -> StudioCompositionKeyframe {
     }
 }
 
-/// Replaces (or adds) the stream of `property`, keeping an existing static value.
+/// Replaces (or adds) the stream of `property`, keeping an existing static value. A stream it adds seeds
+/// nothing from the first key (STU-MOT-020b, lane SMB-MOTION-IMPLIED-VALUES-1: disabling the keys returns the
+/// layer's prior value): an anchor or position keeps its implied value (`static_implied`; the first key only
+/// fills the record, and the keys are never empty, [`MotionTrack::new`]), a rotation or scale starts at the
+/// default the renderer gives an absent stream (0 degrees, 100 %).
 fn put(layer: &mut StudioCompositionLayer, property: StudioLayerProperty, keys: Vec<StudioCompositionKeyframe>) {
-    let fallback = keys.first().map(|k| k.value.clone()).unwrap_or_default();
     if let Some(s) = layer.streams.iter_mut().find(|s| s.property == property) {
         s.keyframes = keys;
-    } else {
-        layer.streams.push(StudioPropertyStream { property, static_value: fallback, keyframes: keys, static_implied: false });
-        layer.streams.sort_by_key(|s| s.property);
+        return;
     }
+    let (static_value, static_implied) = match property {
+        StudioLayerProperty::Anchor | StudioLayerProperty::Position => (keys.first().map(|k| k.value.clone()).unwrap_or_default(), true),
+        StudioLayerProperty::Rotation => (vec![0.0], false),
+        StudioLayerProperty::Scale => (vec![100.0, 100.0], false),
+        StudioLayerProperty::Opacity => (vec![100.0], false),
+    };
+    layer.streams.push(StudioPropertyStream { property, static_value, keyframes: keys, static_implied });
+    layer.streams.sort_by_key(|s| s.property);
 }
 
 fn finite(v: &[f64]) -> Result<(), TrackApplyError> {

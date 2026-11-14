@@ -661,8 +661,13 @@ impl Viewer {
         self.after_edit(ok, "redo".into())
     }
 
-    /// One typed motion command (lane SMB-MOTION-COMMANDS-1, `Run::motion_command`).
+    /// One typed motion command (lane SMB-MOTION-COMMANDS-1, `Run::motion_command`). Under feature `media` the
+    /// composite evaluator gives an absent anchor or position its implied value (lane SMB-MOTION-IMPLIED-VALUES-1,
+    /// `Run::motion_command_with` with `delivery::ImpliedFromComposite`); without it the run refuses those.
     pub fn motion_command(&mut self, command_id: &str, params: &serde_json::Value) -> Result<u64, String> {
+        #[cfg(feature = "media")]
+        let ok = self.run.motion_command_with(command_id, params, &super::delivery::ImpliedFromComposite { assets: &self.assets });
+        #[cfg(not(feature = "media"))]
         let ok = self.run.motion_command(command_id, params);
         self.after_edit(ok, command_id.into())
     }
