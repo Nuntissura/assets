@@ -436,8 +436,9 @@ fn move_clips(
 /// work, `invalid_input` (empty), `duplicate_id`, `unknown_clip`, `track_locked`, `underflow`,
 /// `overlap`, `not_frame_aligned` on a video track, `no_change` for a zero delta. A transition both of
 /// whose clips move by the delta reads the handles it read before, so it stays with a known source length
-/// as with an unknown one (a known shortfall it already had still ends it); one whose cut the move ends
-/// is listed in `dropped_transitions` (test
+/// as with an unknown one; a handle whose source is known and short still ends it, also where the other
+/// side's length is unknown (test `a_group_move_ends_a_transition_whose_known_handle_is_short_r56_m7_f1`);
+/// one whose cut the move ends is listed in `dropped_transitions` (test
 /// `a_group_move_of_both_clips_keeps_their_transition_whatever_the_extent_r56_m7`).
 pub fn plan_move_clips(
     snapshot: &Snapshot,

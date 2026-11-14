@@ -592,7 +592,9 @@ pub fn sequence_appearing_markers(
 
 /// Where the program monitor's playhead stands after a scrub to `tick` (`PlaybackScheduler::scrub`): the
 /// start of the frame holding it on the sequence's frame grid, clamped into `range`, never before the range's
-/// start. An empty range answers its start; a sequence with no frame grid answers the clamped tick.
+/// start. An empty range answers its start. The grid is the sequence's canonical rate; a rate that is not
+/// canonical floors on its stored `ticks_per_frame` all the same, and only a `ticks_per_frame` of 0 (or a
+/// product past `u64`) answers the clamped tick unfloored.
 fn landing(sequence: &StudioSequence, tick: Ticks, range: TickRange) -> Ticks {
     let tpf = sequence
         .frame_rate
@@ -616,6 +618,8 @@ fn landing(sequence: &StudioSequence, tick: Ticks, range: TickRange) -> Ticks {
 /// marker on the frame the playhead is on, off the grid inside it, or past the range's end is not next, so
 /// a press always moves the playhead or answers `None` (test
 /// `next_and_previous_marker_move_the_playhead_or_answer_none_r59_c5`). The marker start is returned.
+/// Refusal: `invalid_range` for a work area whose end is before its start ([`play_range`]), which the
+/// read without a range did not look at.
 pub fn next_marker(
     sequence: &StudioSequence,
     after: Ticks,
@@ -639,7 +643,8 @@ pub fn next_marker_in(
 }
 
 /// Playhead navigation (STU-VID-035), compared on the presented frame grid: the last marker start the
-/// playhead lands earlier than `before` for (landing as in [`next_marker`]).
+/// playhead lands earlier than `before` for (landing and the `invalid_range` refusal as in
+/// [`next_marker`]).
 pub fn prev_marker(
     sequence: &StudioSequence,
     before: Ticks,

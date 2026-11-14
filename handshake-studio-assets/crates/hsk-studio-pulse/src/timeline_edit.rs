@@ -1653,8 +1653,13 @@ fn unchanged_cuts(
 /// Puts back a transition pruning took from a cut the edit left as it was ([`unchanged_cuts`]) when the
 /// one reason was a source length nobody knows (`source_extent_unknown`): its handles are what they were
 /// before the edit, so the edit gives no new reason to end it, whatever the extents (F-R56-12; test
-/// `a_group_move_of_both_clips_keeps_their_transition_whatever_the_extent_r56_m7`). A known shortfall, a
-/// placement error or an overlap with a transition that stays still ends it, listed as before.
+/// `a_group_move_of_both_clips_keeps_their_transition_whatever_the_extent_r56_m7`). Only the unknown side
+/// is forgiven: a handle whose source is known and short still ends the transition, though the other
+/// side's length is unknown ([`known_handles_suffice`]; test
+/// `a_group_move_ends_a_transition_whose_known_handle_is_short_r56_m7_f1`), and so does a placement error.
+/// Where a transition put back overlaps another on its track, pruning's rule decides as it does for known
+/// lengths: the earlier stays, the later ends and is listed, whichever of the two was put back (test
+/// `an_unchanged_cut_wins_over_a_later_overlapping_transition_as_pruning_rules_r56_m7_f3`).
 fn keep_unchanged_cuts(
     old: &StudioSequence,
     edited: &mut StudioSequence,
@@ -1666,6 +1671,7 @@ fn keep_unchanged_cuts(
         return Ok(());
     }
     let mut still = Vec::with_capacity(dropped.len());
+    let mut put_back = BTreeSet::new();
     for id in std::mem::take(dropped) {
         ctx.cancel.check()?;
         let Some(cut) = unchanged.get(&id) else {
@@ -1675,28 +1681,46 @@ fn keep_unchanged_cuts(
         let ((bt, bc), (t, c)) = (cut.before, cut.after);
         edited.tracks[t].clips[c].transitions.tail = old.tracks[bt].clips[bc].transitions.tail.clone();
         let keep = match crate::transition::check_at(edited, t, c, ctx.extents) {
-            Err(PulseError::SourceExtentUnknown) => crate::transition::placement_at(edited, t, c)
-                .is_ok_and(|p| !overlaps_a_neighbour(edited, t, c, p.span)),
+            Err(PulseError::SourceExtentUnknown) => known_handles_suffice(edited, t, c, ctx.extents),
             Err(PulseError::Canceled) => return Err(PulseError::Canceled),
             _ => false,
         };
-        if !keep {
+        if keep {
+            put_back.insert(t);
+        } else {
             edited.tracks[t].clips[c].transitions.tail = None;
             still.push(id);
+        }
+    }
+    // Pruning's overlap rule over the tracks that got a transition back (`prune_transitions`: of two
+    // overlapping on one track the later is removed). Every transition left on them has a placement.
+    for t in put_back {
+        ctx.cancel.check()?;
+        let mut last_end: Option<Ticks> = None;
+        for c in 0..edited.tracks[t].clips.len() {
+            if edited.tracks[t].clips[c].transitions.tail.is_none() {
+                continue;
+            }
+            match crate::transition::placement_at(edited, t, c) {
+                Ok(p) if last_end.is_none_or(|end| p.span.start() >= end) => last_end = Some(p.span.end()),
+                _ => {
+                    if let Some(tr) = edited.tracks[t].clips[c].transitions.tail.take() {
+                        still.push(tr.transition_id);
+                    }
+                }
+            }
         }
     }
     *dropped = still;
     Ok(())
 }
 
-/// Whether `span`, the transition at the cut after clip `c` of track `t`, overlaps the transition at the
-/// cut before that clip or the one after the next: the only two a placement inside both clips can meet.
-fn overlaps_a_neighbour(seq: &StudioSequence, t: usize, c: usize, span: TickRange) -> bool {
-    let clips = &seq.tracks[t].clips;
-    [c.checked_sub(1), c.checked_add(1)].into_iter().flatten().any(|n| {
-        clips.get(n).is_some_and(|clip| clip.transitions.tail.is_some())
-            && crate::transition::placement_at(seq, t, n).is_ok_and(|p| p.span.overlaps(span))
-    })
+/// Whether every handle of the tail transition of clip `c` on track `t` whose source is known holds what
+/// the transition needs (`transition_handles`); a side of unknown length is not judged here.
+fn known_handles_suffice(seq: &StudioSequence, t: usize, c: usize, extents: &dyn SourceExtents) -> bool {
+    let enough = |need: Ticks, have: Option<Ticks>| have.is_none_or(|have| need <= have);
+    crate::transition::transition_handles(seq, &seq.tracks[t].clips[c].clip_id, extents)
+        .is_ok_and(|h| enough(h.outgoing_required, h.outgoing_available) && enough(h.incoming_required, h.incoming_available))
 }
 
 /// Adds the transitions of clips the edit removed: pruning only sees the clips that stayed. One a
