@@ -190,3 +190,73 @@ impl Viewer {
         done.map_err(|message| method_refusal(self, before, message))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hsk_studio_harness_core::document_new::{DocumentProfile, NewDocument};
+    use std::sync::Arc;
+
+    fn viewer() -> Viewer {
+        use hsk_studio_accord::{ActorContext, ClientSessionId, TransientCorrelation};
+        let actor = ActorContext::new("commands-unit", "principal", "owner", "owner-principal", "space", "session").unwrap();
+        let context = hsk_studio_harness_core::RunContext::new(actor, ClientSessionId::parse("commands-unit").unwrap(), Arc::new(TransientCorrelation::new()));
+        let mut v = Viewer::with_context(super::super::render::Prefer::Cpu, hsk_studio_render_gpu::DeviceOptions::default(), context);
+        v.new_document(&NewDocument::new(DocumentProfile::Vector, Some((800.0, 600.0))), None).unwrap();
+        v
+    }
+
+    fn params(v: Value) -> Map<String, Value> {
+        v.as_object().cloned().unwrap_or_default()
+    }
+
+    /// The one record `command_id` made, when the command reached no other `Run` operation.
+    fn own_record(v: &Viewer, before: usize, command_id: &str) -> Value {
+        let new = v.run().ops().get(before..).unwrap_or_default();
+        assert_eq!(new.len(), 1, "{command_id}: one record: {new:?}");
+        assert_eq!((new[0]["op"].as_str(), new[0]["command_id"].as_str()), (Some(command_id), Some(command_id)), "{}", new[0]);
+        new[0].clone()
+    }
+
+    /// Lane SMB-MENU-EFFECT-BOARD-LEAVES-1 (review F5 of 2adb7501; HOST INTEGRATION (5)): a command refused `canceled`
+    /// that reached no `Run` operation (`prototype.start_session` under a canceled token) is recorded with the outcome
+    /// code `canceled`, which `Run::command_outcome` types as a canceled outcome, not as a validation failure.
+    #[test]
+    fn a_canceled_command_with_no_run_operation_is_recorded_canceled() {
+        let mut v = viewer();
+        v.cancel.cancel();
+        let fixture = format!("{}/../hsk-studio-interop-fig/tests/fixtures/fig-prototype-pages.fig", env!("CARGO_MANIFEST_DIR"));
+        let before = v.run().ops().len();
+        let e = v.run_command("prototype.start_session", &params(json!({"path": fixture}))).unwrap_err();
+        assert_eq!((e.code.as_str(), &e.detail), ("canceled", &json!({"message": "fig_import_refused"})), "{e:?}");
+        let record = own_record(&v, before, "prototype.start_session");
+        assert_eq!((record["ok"].as_bool(), record["error"].as_str()), (Some(false), Some("canceled")), "{record}");
+        // The frame, when one was delivered, carries the canceled outcome.
+        let observe = &record["observe"];
+        println!("canceled command observe: {observe}");
+        assert!(observe["status"] != "delivered" || observe["outcome"] == "canceled", "{observe}");
+    }
+
+    /// The other outcomes are unchanged: any other refusal is recorded `command_refused` (a validation failure), with
+    /// the refusal's own code in the reply, and a command that succeeds is recorded ok.
+    #[test]
+    fn other_refusals_stay_command_refused_and_a_success_stays_ok() {
+        let mut v = viewer();
+        let before = v.run().ops().len();
+        let e = v.run_command("prototype.capture_frame", &params(json!({}))).unwrap_err();
+        assert_eq!((e.code.as_str(), &e.detail), ("prototype_closed", &Value::Null), "{e:?}");
+        let record = own_record(&v, before, "prototype.capture_frame");
+        assert_eq!((record["ok"].as_bool(), record["error"].as_str()), (Some(false), Some("command_refused")), "{record}");
+        assert_eq!(record["observe"]["outcome"], "failure_validation", "{record}");
+        // A refusal before the command ran (an undeclared parameter) is recorded the same way.
+        let before = v.run().ops().len();
+        let e = v.run_command("prototype.capture_frame", &params(json!({"canceled": true}))).unwrap_err();
+        assert_eq!(e.code, "parameter_unknown", "{e:?}");
+        assert_eq!(own_record(&v, before, "prototype.capture_frame")["error"], "command_refused");
+        let before = v.run().ops().len();
+        v.run_command("effect.parameters", &params(json!({}))).unwrap();
+        let record = own_record(&v, before, "effect.parameters");
+        assert_eq!((record["ok"].as_bool(), record.get("error")), (Some(true), None), "{record}");
+        assert_eq!(record["observe"]["outcome"], "success", "{record}");
+    }
+}
