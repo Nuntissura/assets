@@ -146,6 +146,38 @@ fn package(dir: &Path, num: i64, den: u64) -> PathBuf {
     path
 }
 
+/// A package holding `sequences` (the writer of [`package`]).
+fn package_of(dir: &Path, sequences: &[StudioSequence]) -> PathBuf {
+    let doc = serde_json::json!({
+        "schema_id":"hsk.studio.document@1","document_id":"SDOC-019abcde-0000-7000-8000-000000000009","revision":1,"geometry_unit":"px","colour_mode":3,"bits_per_channel":8,
+        "working_space_rgb":null,"working_space_cmyk":null,"working_space_gray":null,"working_space_spot":null,"blending_space":null,
+        "artboards":[],"page_spreads":[],
+        "layers":[{"schema_id":"hsk.studio.layer@1","layer_id":"SLYR-019abcde-0000-7000-8000-000000000001","name":"group","parent":null,"kind":"group","payload":{"payload_kind":"group"},"visible":true}],
+        "graph":{"schema_id":"hsk.studio.layer_graph@1","operations":[],"edges":[],"outputs":[]},
+        "sequences": serde_json::to_value(sequences).unwrap()
+    });
+    let token = CancellationToken::default();
+    let snapshot = match folio::inspect_bytes(&serde_json::to_vec(&doc).unwrap(), Budget::default(), &token, &Any).unwrap() {
+        Inspection::Editable(s) => s,
+        Inspection::ReadOnly(_) => panic!("read-only fixture"),
+    };
+    let assets = hsk_studio_package::MemoryAssetSource::new();
+    let mut bytes = Vec::new();
+    hsk_studio_package::write_package_with(
+        &snapshot,
+        &assets as &dyn hsk_studio_package::AssetSource,
+        &hsk_studio_package::Extras { quarantined: &[], previews: &[] },
+        &hsk_studio_package::WriteOptions::default(),
+        &hsk_studio_package::Limits::default(),
+        &token,
+        &mut bytes,
+    )
+    .unwrap();
+    let path = dir.join("markers.handshake");
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
 /// The viewer with the fixture open and the timeline shown (source lengths unknown); no egui context.
 fn opened(label: &str, num: i64, den: u64) -> (Scratch, Viewer) {
     let scratch = Scratch::new(label);
@@ -194,4 +226,69 @@ fn open_nested_lands_on_the_nested_frame_the_program_monitor_shows_r58_v1() {
         assert_eq!((v.run().history(), v.state_json()["revision"].clone()), steps, "speed {what}: Open Nested and Back to Parent add no undo step and no revision");
     }
     assert!(off.is_empty(), "Open Nested lands away from the frame the program monitor shows: {off:#?}");
+}
+
+/// F-PR59-2 through the Viewer's own Next Marker (lane SMB-PR-TIMELINE-FIXES-1): a reversed audio clip whose
+/// clap sits on its in point reads at the sequence's end (26F), where the playhead never stands, and a forward
+/// 2x audio clip puts a marker off the frame grid (3.5F). Every press moves the program monitor's playhead or
+/// refuses `no_next_marker`, never leaves it where it was; Previous Marker likewise; no undo step.
+#[test]
+fn next_marker_moves_the_playhead_or_answers_none_in_the_viewer_r59_c5() {
+    let audio = |n: u32, si: u64, so: u64, start: u64, num: i64, marker_at: u64| {
+        let mut c = clip(n, si, so, start);
+        c.speed = Speed { numerator: num, denominator: 1 };
+        c.duration = Ticks::new((so - si) * F / num.unsigned_abs());
+        c.markers.push(StudioMarker { marker_id: format!("mk-{n}"), name: "clap".into(), comment: String::new(), color: LabelColor::Rose, start: Ticks::new(marker_at * F), duration: Ticks::new(0), role: None });
+        c
+    };
+    // V1 [0, 26F) unit; A1 reversed [2F, 26F) at 2F, clap on its in point; A2 forward 2x [2F, 14F), clap at source 5F.
+    let mut a1 = track(3, vec![audio(3, 2, 26, 2, -1, 2)]);
+    a1.kind = TrackKind::Audio;
+    let mut a2 = track(4, vec![audio(4, 2, 26, 2, 2, 5)]);
+    a2.kind = TrackKind::Audio;
+    a2.index = 1;
+    let seq = StudioSequence {
+        schema_id: SequenceSchema::V1,
+        sequence_id: "seq-main".into(),
+        name: "main".into(),
+        frame_rate: SequenceFrameRate { ticks_per_frame: F },
+        duration: Ticks::new(26 * F),
+        tracks: vec![track(1, vec![clip(1, 0, 26, 0)]), a1, a2],
+        markers: Vec::new(),
+        work_area: None,
+    };
+    let scratch = Scratch::new("markers");
+    let mut v = crate::support_context::viewer(Prefer::Cpu);
+    v.open(&package_of(&scratch.0, &[seq])).unwrap_or_else(|e| panic!("{e}"));
+    v.shell_command(ShellCommand::Panel(Panel::Timeline)).unwrap();
+    let steps = (v.run().history(), v.state_json()["revision"].clone());
+    let at = |v: &Viewer| v.timeline_playhead().map(|t| t.value() as f64 / F as f64);
+    v.timeline_command(TimelineCommand::Scrub(Ticks::new(0))).unwrap();
+    let mut path = vec![at(&v)];
+    for _ in 0..8 {
+        let before = v.timeline_playhead();
+        match v.timeline_command(TimelineCommand::NextMarker) {
+            Ok(()) => assert!(v.timeline_playhead() > before, "Next Marker left the playhead at {:?} (path {path:?})", at(&v)),
+            Err(e) => {
+                assert_eq!(e, "no_next_marker", "path {path:?}");
+                assert_eq!(v.timeline_playhead(), before);
+                break;
+            }
+        }
+        path.push(at(&v));
+    }
+    assert_eq!(path, [Some(0.0), Some(3.0), Some(25.0)], "the off-grid clap lands on frame 3, the end clap on the last frame 25");
+    for _ in 0..8 {
+        let before = v.timeline_playhead();
+        match v.timeline_command(TimelineCommand::PreviousMarker) {
+            Ok(()) => assert!(v.timeline_playhead() < before, "Previous Marker left the playhead at {:?} (path {path:?})", at(&v)),
+            Err(e) => {
+                assert_eq!(e, "no_previous_marker", "path {path:?}");
+                break;
+            }
+        }
+        path.push(at(&v));
+    }
+    assert_eq!(path.last(), Some(&Some(3.0)), "back to the off-grid clap's frame, then none before it");
+    assert_eq!((v.run().history(), v.state_json()["revision"].clone()), steps, "marker navigation adds no undo step");
 }

@@ -83,8 +83,8 @@ use hsk_studio_accord::Ticks;
 use hsk_studio_folio::{self as folio, ClipSource, LabelColor, StudioClip, StudioMarker, StudioSequence, TrackKind};
 use hsk_studio_pulse::{
     AssemblyEdit, AssemblyMode, AssemblyPoints, CMD_CLIP_SPEED, CMD_TOOL_RATE_STRETCH, EditContext, LinkedRazor, MarkerScope, RateEdge, RecordEdit, SnapTarget, SourceExtents, SourcePatch,
-    SpeedDurationTarget, TickRange, TimeDisplay, TimelineEdit, UnknownExtents, adjacent_edit, format_ticks, marker_spans, nearest_snap, next_marker, plan_assembly_edit, plan_record_edit,
-    plan_timeline_edit, prev_marker, snap_targets, speed_percent_label,
+    SpeedDurationTarget, TickRange, TimeDisplay, TimelineEdit, UnknownExtents, adjacent_edit, format_ticks, marker_spans, nearest_snap, next_marker_in, plan_assembly_edit, plan_record_edit,
+    plan_timeline_edit, play_range, prev_marker_in, snap_targets, speed_percent_label,
 };
 use serde_json::{Value, json};
 
@@ -1472,7 +1472,13 @@ impl Viewer {
             TimelineCommand::NextMarker | TimelineCommand::PreviousMarker => {
                 let here = playhead.ok_or("no_program_monitor")?;
                 let seq = self.timeline_sequence().ok_or("unknown_sequence")?;
-                let found = if *command == TimelineCommand::NextMarker { next_marker(seq, here, self.cancel) } else { prev_marker(seq, here, self.cancel) };
+                // Compared on the frames the program monitor's scrub lands on, within the range it clamps
+                // into (pulse `next_marker_in`, F-PR59-2): a press moves the playhead or answers none.
+                let range = match self.monitor.as_ref().map(|m| (m.monitor.sequence(), m.monitor.scheduler())) {
+                    Some((shown, s)) if shown.sequence_id == seq.sequence_id => if s.transport() == super::monitor::Transport::Playing { s.active_range() } else { s.range() },
+                    _ => play_range(seq).map_err(|e| e.code().to_owned())?,
+                };
+                let found = if *command == TimelineCommand::NextMarker { next_marker_in(seq, here, range, self.cancel) } else { prev_marker_in(seq, here, range, self.cancel) };
                 let to = found.map_err(|e| e.code().to_owned())?.ok_or(if *command == TimelineCommand::NextMarker { "no_next_marker" } else { "no_previous_marker" })?;
                 self.timeline_scrub(to)
             }
