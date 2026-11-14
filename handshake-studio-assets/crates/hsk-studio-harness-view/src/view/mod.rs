@@ -123,6 +123,7 @@ pub mod place;
 /// The Studio menu tree as egui-free descriptors: the designed tree, one availability predicate, leaves that run
 /// (lane SMB-GUI-MENU-1, build-order B6).
 pub mod menu_tree;
+pub mod palette;
 /// Smart filter effects and adjustment layers as typed commands (lane SMB-PS-FILTER-ADJUST-COMMANDS-1; egui-free).
 pub mod raster_effects;
 /// Whiteboard mode: boards, board nodes, connectors and the board export (lane SMB-BOARD-1; egui-free).
