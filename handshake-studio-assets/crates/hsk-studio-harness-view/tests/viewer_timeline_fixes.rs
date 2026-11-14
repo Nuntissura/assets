@@ -292,3 +292,99 @@ fn next_marker_moves_the_playhead_or_answers_none_in_the_viewer_r59_c5() {
     assert_eq!(path.last(), Some(&Some(3.0)), "back to the off-grid clap's frame, then none before it");
     assert_eq!((v.run().history(), v.state_json()["revision"].clone()), steps, "marker navigation adds no undo step");
 }
+
+/// 24 fps ticks per frame: 24 of these are 25 of [`F`], one second.
+const G: u64 = 10_584_000_000;
+
+/// Review F4 of 06485ee9 (lead ruling 5): the nested sequence runs at another frame rate than its parent
+/// (24 fps inside 25 fps), so the nested clip is read on the nested sequence's own grid, the rule of pulse
+/// `frame_layers_nested`. Open Nested lands on the nested frame the program monitor shows for every parent
+/// frame of the clip, reversed and forward. A copy of that rule that drifts from pulse shows here.
+#[test]
+fn open_nested_lands_on_the_monitors_frame_for_a_nested_sequence_of_another_rate_r58_v1_f4() {
+    let cancel = CancellationToken::default();
+    let mut off = Vec::new();
+    for (num, den, what) in [(-1i64, 1u64, "-1"), (-1, 2, "-1/2"), (1, 1, "forward control")] {
+        // seq-main (25 fps): one clip of seq-inner, inner frames [4, 28) (one second) at frame 2.
+        let mut c = clip(1, 0, 1, 2);
+        c.source_ref = ClipSource::Sequence { sequence_id: "seq-inner".into() };
+        c.source_in = Ticks::new(4 * G);
+        c.source_out = Ticks::new(28 * G);
+        c.speed = Speed { numerator: num, denominator: den };
+        let dur = 25 * F * den / num.unsigned_abs();
+        c.duration = Ticks::new(dur);
+        let main = StudioSequence { schema_id: SequenceSchema::V1, sequence_id: "seq-main".into(), name: "main".into(), frame_rate: SequenceFrameRate { ticks_per_frame: F }, duration: Ticks::new(2 * F + dur), tracks: vec![track(1, vec![c])], markers: Vec::new(), work_area: None };
+        // seq-inner (24 fps): a media clip of 40 inner frames.
+        let mut m = clip(2, 0, 1, 0);
+        m.source_out = Ticks::new(40 * G);
+        m.duration = Ticks::new(40 * G);
+        let nested = StudioSequence { schema_id: SequenceSchema::V1, sequence_id: "seq-inner".into(), name: "inner".into(), frame_rate: SequenceFrameRate { ticks_per_frame: G }, duration: Ticks::new(40 * G), tracks: vec![track(2, vec![m])], markers: Vec::new(), work_area: None };
+        let sequences = vec![main, nested];
+        let scratch = Scratch::new(&format!("r58-rate-{}-{den}-{}", num.unsigned_abs(), if num < 0 { "rev" } else { "fwd" }));
+        let mut v = crate::support_context::viewer(Prefer::Cpu);
+        v.open(&package_of(&scratch.0, &sequences)).unwrap_or_else(|e| panic!("{e}"));
+        v.shell_command(ShellCommand::Panel(Panel::Timeline)).unwrap();
+        let ext = hsk_studio_pulse::NestedExtents::new(&sequences, &hsk_studio_pulse::UnknownExtents);
+        let mut k = 2 * F;
+        while k < 2 * F + dur {
+            v.timeline_command(TimelineCommand::Scrub(Ticks::new(k))).unwrap();
+            let picture = hsk_studio_pulse::frame_layers_nested(&sequences, &sequences[0], Ticks::new(k), &ext, 64, &cancel).unwrap();
+            assert!(picture.unresolved.is_empty(), "speed {what} at {}F: {:?}", k / F, picture.unresolved);
+            let shown = picture.layers.first().map(|l| l.layer.source_tick.value()).unwrap_or_else(|| panic!("speed {what} at {}F: the monitor shows the nested clip", k / F));
+            v.timeline_command(TimelineCommand::OpenNested(Some(cid(1)))).unwrap();
+            assert_eq!(v.timeline().unwrap().sequence_id(), "seq-inner");
+            let opened_at = v.timeline_playhead().map(|t| t.value());
+            if opened_at.map(|o| o / G) != Some(shown / G) {
+                off.push(format!("speed {what}: playhead frame {} shows nested frame {}, Open Nested lands on {:?}", k / F, shown / G, opened_at.map(|o| o as f64 / G as f64)));
+            }
+            v.timeline_command(TimelineCommand::BackToParent).unwrap();
+            assert_eq!(v.timeline_playhead(), Some(Ticks::new(k)), "speed {what}: Back to Parent returns to the parent playhead");
+            k += F;
+        }
+    }
+    assert!(off.is_empty(), "Open Nested lands away from the frame the program monitor shows: {off:#?}");
+}
+
+/// Review F5 of 06485ee9 (lead ruling 6): where the program monitor refuses the parent frame (here a second
+/// video track's dissolve past its cut with no tail handle: `insufficient_handle`), Open Nested refuses with
+/// that code and changes nothing: it does not open at the continuous tick, one frame past the picture for a
+/// reversed clip. On a frame the monitor draws, the same clip opens.
+#[test]
+fn open_nested_refuses_where_the_program_monitor_refuses_the_frame_r58_v1_f5() {
+    // V1: the reversed nested clip [2F, 14F). V2: two media clips cut at 8F under a centred 4F dissolve
+    // [6F, 10F); source lengths are unknown, so past the cut the outgoing clip has no source to play.
+    let mut outgoing = clip(10, 0, 6, 2);
+    outgoing.transitions.tail = Some(TimelineTransition { schema_id: TransitionSchema::V1, transition_id: "tr-1".into(), transition_kind: "cross_dissolve".into(), duration: Ticks::new(4 * F), alignment: TransitionAlignment::CenteredOnCut, center_offset: 0, parameters: Vec::new(), repeat_end_frame: false });
+    let mut v2 = track(5, vec![outgoing, clip(11, 2, 8, 8)]);
+    v2.index = 1;
+    v2.name = "V2".into();
+    let mut main = outer(-1, 1);
+    main.tracks.push(v2);
+    let sequences = vec![main, inner()];
+    let cancel = CancellationToken::default();
+    let ext = hsk_studio_pulse::NestedExtents::new(&sequences, &hsk_studio_pulse::UnknownExtents);
+    let refused = hsk_studio_pulse::frame_layers_nested(&sequences, &sequences[0], Ticks::new(9 * F), &ext, 64, &cancel).map(|_| ()).map_err(|e| e.code());
+    assert_eq!(refused, Err("insufficient_handle"), "the monitor's own read refuses frame 9");
+    let scratch = Scratch::new("r58-refused");
+    let mut v = crate::support_context::viewer(Prefer::Cpu);
+    v.open(&package_of(&scratch.0, &sequences)).unwrap_or_else(|e| panic!("{e}"));
+    v.shell_command(ShellCommand::Panel(Panel::Timeline)).unwrap();
+    let steps = (v.run().history(), v.state_json()["revision"].clone());
+    v.timeline_command(TimelineCommand::Scrub(Ticks::new(9 * F))).unwrap();
+    assert_eq!(v.timeline_playhead(), Some(Ticks::new(9 * F)));
+    let answer = v.timeline_command(TimelineCommand::OpenNested(Some(cid(1))));
+    assert_eq!(
+        (answer, v.timeline().unwrap().sequence_id().to_owned(), v.timeline_playhead()),
+        (Err("insufficient_handle".to_owned()), "seq-main".to_owned(), Some(Ticks::new(9 * F))),
+        "Open Nested on a frame the monitor refuses: a typed refusal, the timeline and playhead as they were"
+    );
+    assert_eq!(v.timeline_command(TimelineCommand::BackToParent), Err("no_parent".to_owned()), "nothing went on the back stack");
+    // Frame 4 is outside the dissolve: the monitor draws it and the clip opens on the frame it shows.
+    v.timeline_command(TimelineCommand::Scrub(Ticks::new(4 * F))).unwrap();
+    let picture = hsk_studio_pulse::frame_layers_nested(&sequences, &sequences[0], Ticks::new(4 * F), &ext, 64, &cancel).unwrap();
+    let shown = picture.layers.first().map(|l| l.layer.source_tick.value()).expect("the nested layer is the bottom one");
+    v.timeline_command(TimelineCommand::OpenNested(Some(cid(1)))).unwrap();
+    assert_eq!((v.timeline().unwrap().sequence_id(), v.timeline_playhead().map(|t| t.value() / F)), ("seq-inner", Some(shown / F)));
+    v.timeline_command(TimelineCommand::BackToParent).unwrap();
+    assert_eq!((v.run().history(), v.state_json()["revision"].clone()), steps, "no undo step and no revision");
+}

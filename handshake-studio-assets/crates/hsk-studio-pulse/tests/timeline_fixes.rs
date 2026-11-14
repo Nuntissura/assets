@@ -256,3 +256,54 @@ fn next_and_previous_marker_move_the_playhead_or_answer_none_r59_c5() {
     }
     assert!(stuck.is_empty(), "a marker press leaves the playhead where it was: {stuck:#?}");
 }
+
+fn transition(id: &str, frames: u64, alignment: TransitionAlignment, repeat_end_frame: bool) -> TimelineTransition {
+    TimelineTransition { schema_id: TransitionSchema::V1, transition_id: id.into(), transition_kind: "cross_dissolve".into(), duration: Ticks::new(frames * F), alignment, center_offset: 0, parameters: Vec::new(), repeat_end_frame }
+}
+
+/// Review F1 of 06485ee9 (lead ruling 2): a cut the group move leaves as it was keeps its transition against
+/// an unknown source length only; a handle that is known and short still ends it. The incoming clip starts at
+/// source 0, so the centred dissolve's head handle (1F) is known and missing whatever the source length; the
+/// outgoing tail handle is the unknown one. Dropped and listed for the unknown extent as for the known one.
+#[test]
+fn a_group_move_ends_a_transition_whose_known_handle_is_short_r56_m7_f1() {
+    let mut outgoing = clip(1, 0, 10 * F, 0, 10 * F);
+    outgoing.transitions.tail = Some(transition("tr-1", 2, TransitionAlignment::CenteredOnCut, false));
+    let snap = snapshot(vec![track(1, TrackKind::Video, vec![outgoing, clip(2, 0, 10 * F, 10 * F, 10 * F), fclip(5, 60, 5)])]);
+    let mut wrong = Vec::new();
+    for extent in [Some(1000 * F), None] {
+        let handles = transition_handles(&snap.document().sequences[0], &cid(1), &Extent(extent)).unwrap();
+        assert_eq!((handles.incoming_required, handles.incoming_available), (Ticks::new(F), Some(Ticks::new(0))), "extent {extent:?}: the head handle is known and short");
+        let both = group_move(&snap, &[1, 2], 5, extent);
+        if both.dropped_transitions() != ["tr-1"] || tail_of(both.snapshot(), 1).is_some() {
+            wrong.push(format!("extent {extent:?}: dropped {:?}, tail {:?}", both.dropped_transitions(), tail_of(both.snapshot(), 1)));
+        }
+        undo_restores(&both, &snap);
+    }
+    assert!(wrong.is_empty(), "a transition with a known short handle outlives the group move: {wrong:#?}");
+}
+
+/// Review F3 of 06485ee9 (lead ruling 4): where two transitions overlap inside one clip, pruning keeps the
+/// earlier and ends the later. The earlier one here sits on a cut the move leaves as it was and needs a tail
+/// handle (unknown source length); the later one declares `repeat_end_frame` and plays whatever the length.
+/// The same two stay and go for a known and an unknown source length.
+#[test]
+fn an_unchanged_cut_wins_over_a_later_overlapping_transition_as_pruning_rules_r56_m7_f3() {
+    let mut first = clip(1, 0, 10 * F, 0, 10 * F);
+    first.transitions.tail = Some(transition("tr-1", 6, TransitionAlignment::StartAtCut, false));
+    let mut second = clip(2, 2 * F, 12 * F, 10 * F, 10 * F);
+    second.transitions.tail = Some(transition("tr-2", 6, TransitionAlignment::EndAtCut, true));
+    let snap = snapshot(vec![track(1, TrackKind::Video, vec![first, second, clip(3, 8 * F, 18 * F, 20 * F, 10 * F)])]);
+    let seq = &snap.document().sequences[0];
+    let (a, b) = (transition_placement(seq, &cid(1)).unwrap().span, transition_placement(seq, &cid(2)).unwrap().span);
+    assert_eq!(((a.start().value(), a.end().value()), (b.start().value(), b.end().value())), ((10 * F, 16 * F), (14 * F, 20 * F)), "the two overlap inside clip 2");
+    let mut rows = Vec::new();
+    for extent in [Some(1000 * F), None] {
+        let moved = group_move(&snap, &[1, 2, 3], 5, extent);
+        rows.push((extent, moved.dropped_transitions().to_vec(), tail_of(moved.snapshot(), 1), tail_of(moved.snapshot(), 2)));
+        undo_restores(&moved, &snap);
+    }
+    for (extent, dropped, first, second) in &rows {
+        assert_eq!((dropped.as_slice(), first.as_deref(), second.as_deref()), (["tr-2".to_owned()].as_slice(), Some("tr-1"), None), "extent {extent:?}: the earlier stays, the later is listed (all rows {rows:?})");
+    }
+}
