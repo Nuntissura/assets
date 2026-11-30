@@ -2617,6 +2617,30 @@ assets:
     version: 0.1.0
     api: assets/hskernel/compiled_schema_catalog_entries/src/lib.rs
     depends_on: []
+- id: PROMPT-DOCUMENT-ASSET-001
+  name: prompt-document
+  path: assets/prompt-document
+  kind: asset
+  purpose: Compile template fields and repeated subjects into positive and negative prompts without adding authoring
+    notes.
+  capabilities:
+  - Validate nested field definitions and per-instance values against a pinned template
+  - Compile ordered positive and negative text with searchable field facets and instance paths
+  - Bind explicit identity triggers independently of descriptions and artifact digests
+  status: source-present
+  rationale: Notes rich-document blocks own editing and undo, Studio Folio owns design snapshots, and compiled-schema
+    catalog entries inventory database declarations. None own two-channel prompt compilation.
+  manual: assets/prompt-document/README.md
+  contract: assets/prompt-document/README.md
+  packages:
+  - name: prompt-document
+    manifest: assets/prompt-document/Cargo.toml
+    version: 0.1.0
+    api: assets/prompt-document/src/lib.rs
+    depends_on: []
+  governance:
+    mode: none
+  work_scope: assets/prompt-document
 drafts:
 - id: HANDSHAKE-SWARM-STATE-DRAFT-001
   path: hskernel/crates/handshake_swarm_state
