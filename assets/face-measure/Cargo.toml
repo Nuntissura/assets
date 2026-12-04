@@ -1,0 +1,16 @@
+[package]
+name = "face-measure"
+version = "0.1.0"
+edition = "2021"
+description = "Deterministic face measurements on the CPU: 5-point alignment, aligned-crop ONNX models (likeness embeddings, face quality), PIPNet 98-point landmarks, proportions, head pose and likeness to a reference set with its own baseline"
+publish = false
+
+[dependencies]
+image = { version = "0.25", default-features = false }
+serde = { version = "1", features = ["derive"] }
+# Pure Rust ONNX inference, CPU only. Pinned to the version Studio and Facial already build.
+tract-onnx = "=0.23.10"
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+serde_json = "1"

@@ -251,7 +251,8 @@ assets:
   - explicit Save-or-Pin close admission
   - fenced URL source-entry intent and prose classification
   - optional bounded whole-literal edit-distance matching
-  - bounded native-completion snapshots, normalized triggers and typed owner-intent plans (standalone-tested; host adoption unproven)
+  - bounded native-completion snapshots, normalized triggers and typed owner-intent plans (standalone-tested; host
+    adoption unproven)
   manual: handpick/README.md
   packages:
   - name: handpick
@@ -2641,6 +2642,32 @@ assets:
   governance:
     mode: none
   work_scope: assets/prompt-document
+- id: FACE-MEASURE-ASSET-001
+  name: face-measure
+  path: assets/face-measure
+  kind: asset
+  purpose: Deterministic CPU face measurements for diagnostics; five-point alignment, aligned-crop ONNX models,
+    98-point landmarks, proportions, head pose and likeness to a reference set with its own baseline.
+  capabilities:
+  - Align a detected face to the ArcFace 112 x 112 template from five points
+  - Run aligned-crop ONNX models for likeness embeddings and face quality with explicit normalisation
+  - Decode PIPNet WFLW-98 landmarks and derive roll-free, size-free face proportions and head pose
+  - Compare an embedding with a reference set against the set's leave-one-out baseline
+  status: source-present
+  rationale: No catalog asset measures faces. The Facial app holds alignment and PIPNet inside its own identity
+    engine, bound to its workers and runtime; this asset extracts them detector-agnostic and model-file-agnostic
+    so Studio diagnostics and Facial can share one implementation.
+  manual: assets/face-measure/README.md
+  contract: assets/face-measure/README.md
+  packages:
+  - name: face-measure
+    manifest: assets/face-measure/Cargo.toml
+    version: 0.1.0
+    api: assets/face-measure/src/lib.rs
+    depends_on: []
+  governance:
+    mode: none
+  work_scope: assets/face-measure
 drafts:
 - id: HANDSHAKE-SWARM-STATE-DRAFT-001
   path: hskernel/crates/handshake_swarm_state
