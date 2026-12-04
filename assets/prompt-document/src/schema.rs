@@ -25,6 +25,35 @@ pub struct Field {
     pub retired: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<Field>,
+    /// A fixed list of values for a `text` or `note` field. A value then names one option
+    /// (`FieldValue::option`); its `phrase` is what a `text` field renders. Empty: free text only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<FieldOption>,
+    /// Host metadata: the value describes the subject itself (bone structure, mark positions)
+    /// rather than one picture (make-up, expression). Never changes compilation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stable: bool,
+}
+
+/// The option every field with options also accepts: the feature cannot be seen, so the field
+/// renders nothing. Not listed in `options`; an option may not reuse this ID.
+pub const NOT_VISIBLE: &str = "not-visible";
+
+/// One fixed value of a field.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FieldOption {
+    /// Immutable, unique within its field. Documents store it.
+    pub id: String,
+    /// What a person reads when choosing, e.g. "Almond".
+    pub label: String,
+    /// What a `text` field puts into its channel, e.g. "almond-shaped eyes". Required for `text`
+    /// fields; `note` fields never render.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub phrase: String,
+    /// No longer offered; documents that chose it still compile.
+    #[serde(default)]
+    pub retired: bool,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +93,10 @@ pub struct FieldValue {
     pub instance_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// The chosen option of a field with options (an option ID or `NOT_VISIBLE`). With an option,
+    /// `text` is free detail rendered after the option's phrase.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub option: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<Identity>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -139,6 +172,18 @@ impl Template {
                         "Only a group can repeat or contain fields: {}.",
                         f.id
                     ));
+                }
+                if !f.options.is_empty() && !matches!(f.kind, FieldKind::Text | FieldKind::Note) {
+                    return Err(format!("Only a text or note field can have options: {}.", f.id));
+                }
+                let mut option_ids = BTreeSet::new();
+                for option in &f.options {
+                    if !valid_key(&option.id) || option.id == NOT_VISIBLE || !option_ids.insert(option.id.as_str()) || option.label.trim().is_empty() {
+                        return Err(format!("Invalid or duplicate option ID, or empty label: {} in {}.", option.id, f.id));
+                    }
+                    if f.kind == FieldKind::Text && option.phrase.trim().is_empty() {
+                        return Err(format!("Option {} of text field {} needs a phrase to render.", option.id, f.id));
+                    }
                 }
                 walk(&f.children, ids)?;
             }

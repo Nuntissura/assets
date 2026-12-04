@@ -4,5 +4,6 @@ mod compile;
 mod schema;
 pub use compile::{compile, Compiled, RenderedField};
 pub use schema::{
-    Channel, Document, Field, FieldKind, FieldValue, Identity, IdentityMode, Template,
+    Channel, Document, Field, FieldKind, FieldOption, FieldValue, Identity, IdentityMode,
+    Template, NOT_VISIBLE,
 };

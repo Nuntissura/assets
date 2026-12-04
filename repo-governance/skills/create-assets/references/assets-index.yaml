@@ -2628,6 +2628,7 @@ assets:
   - Validate nested field definitions and per-instance values against a pinned template
   - Compile ordered positive and negative text with searchable field facets and instance paths
   - Bind explicit identity triggers independently of descriptions and artifact digests
+  - Offer fixed option lists per field with render phrases, free detail, not-visible and retired options
   status: source-present
   rationale: Notes rich-document blocks own editing and undo, Studio Folio owns design snapshots, and compiled-schema
     catalog entries inventory database declarations. None own two-channel prompt compilation.
@@ -2636,7 +2637,7 @@ assets:
   packages:
   - name: prompt-document
     manifest: assets/prompt-document/Cargo.toml
-    version: 0.1.0
+    version: 0.2.0
     api: assets/prompt-document/src/lib.rs
     depends_on: []
   governance:

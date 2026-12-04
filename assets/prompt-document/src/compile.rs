@@ -1,5 +1,5 @@
 use crate::schema::{
-    valid_key, Channel, Document, Field, FieldKind, FieldValue, Identity, Template,
+    valid_key, Channel, Document, Field, FieldKind, FieldValue, Identity, Template, NOT_VISIBLE,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -77,6 +77,9 @@ impl Render {
                             ))
                         }
                     }
+                    if value.option.is_some() {
+                        return Err(format!("Group {} cannot choose an option.", field.id));
+                    }
                     if let Some(binding) = &value.identity {
                         binding.validate()?;
                     }
@@ -106,9 +109,35 @@ impl Render {
                             field.id
                         ));
                     }
+                    let detail = value.text.as_deref().unwrap_or("");
+                    let chosen = match value.option.as_deref() {
+                        None => None,
+                        Some(_) if field.options.is_empty() => {
+                            return Err(format!("Field {} has no options to choose from.", field.id))
+                        }
+                        Some(NOT_VISIBLE) => Some(None),
+                        Some(id) => Some(Some(
+                            field.options.iter().find(|o| o.id == id).ok_or_else(|| {
+                                format!("Field {} has no option {id}.", field.id)
+                            })?,
+                        )),
+                    };
                     match field.kind {
-                        FieldKind::Text => {
-                            self.push(field, path, value.text.as_deref().unwrap_or(""), visible)
+                        FieldKind::Text => match chosen {
+                            // Not visible: the feature is not described at all, detail included.
+                            Some(None) => {}
+                            Some(Some(option)) => {
+                                let text = if detail.trim().is_empty() {
+                                    option.phrase.clone()
+                                } else {
+                                    format!("{}, {}", option.phrase, detail.trim())
+                                };
+                                self.push(field, path, &text, visible)
+                            }
+                            None => self.push(field, path, detail, visible),
+                        },
+                        FieldKind::Trigger if value.option.is_some() => {
+                            return Err(format!("Trigger {} cannot choose an option.", field.id))
                         }
                         FieldKind::Trigger if value.text.is_some() => {
                             return Err(format!(
