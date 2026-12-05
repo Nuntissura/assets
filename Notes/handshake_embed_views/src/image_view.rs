@@ -21,13 +21,7 @@ use handshake_asset_resolver::{
     EmbedError, ResolvedAsset, MAX_FULL_IMAGE_BYTES, MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS,
 };
 
-/// Authoritative interaction contract for an image instance. Thumbnail/cell images are controls;
-/// full-size, slideshow, album-modal, and video-poster images are static content.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ImageInteraction {
-    Clickable,
-    Static,
-}
+pub use handshake_embed_views_core::image_view::ImageInteraction;
 
 /// Decode `bytes` into a [`ColorImage`] (RGBA8) using the `image` crate. Returns a typed
 /// [`EmbedError::MediaLoadFailed`] (NOT a panic) when the bytes are not a decodable image

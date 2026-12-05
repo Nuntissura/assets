@@ -181,8 +181,13 @@ version = "0.1.0"
 dependencies = [
  "egui",
  "handshake_asset_resolver",
+ "handshake_embed_views_core",
  "image",
 ]
+
+[[package]]
+name = "handshake_embed_views_core"
+version = "0.1.0"
 
 [[package]]
 name = "image"

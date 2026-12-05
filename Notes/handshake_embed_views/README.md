@@ -1,14 +1,14 @@
 ---
 file_id: handshake-embed-views-readme
 file_kind: package-readme
-updated_at: 2026-10-18
+updated_at: 2026-12-05
 ---
 
 <topic id="package-manual">
 
 # handshake_embed_views
 
-Existing image rendering, texture cache, slideshow/album state and video activation helpers extracted from Handshake MT-014. The manifest and all five Rust files are unchanged, retaining 17 inline tests. Dependencies remain `egui = "0.33"`, `image = "0.25"` with default features disabled and only png/jpeg/webp/gif enabled, and sibling `handshake_asset_resolver` at `../handshake_asset_resolver`. This package includes an egui adapter. It does not implement a host editor or media service.
+Existing image rendering, texture cache, slideshow/album state and video activation helpers extracted from Handshake MT-014. The three pure state modules and their ten original cases live unchanged in `handshake_embed_views_core`; legacy modules re-export the same public items. The image interaction enum is also shared directly with the existing renderer. Image decode, cache and rendering logic and the root exports are unchanged, retaining seven image cases. Dependencies remain `egui = "0.33"`, `image = "0.25"` with default features disabled and only png/jpeg/webp/gif enabled, and sibling `handshake_asset_resolver` at `../handshake_asset_resolver`. This package includes an egui adapter. It does not implement a host editor or media service.
 
 ## API and use
 
@@ -37,10 +37,44 @@ assert_eq!(row_count(7, ALBUM_COLUMNS), 3);
 
 `video_view` supplies `VideoViewState`, `VideoPlayHandler`, `InlineRevealPlayHandler`, `VideoActivation` and author-ID helpers. The default handler returns `ShowUrlInline`. `OsOpenReserved` is a reserved value, not an implemented external launch. There is no in-process video decoder or player here. The host renders the poster/play controls, invokes the handler on a click and reveals the URL inline.
 
+## Toolkit-independent model
+
+`handshake_embed_views_core` in `core/` has no dependencies or features. Its
+`slideshow_view`, `album_view` and `video_view` modules expose the same state,
+activation, handler, arithmetic and author-ID APIs as the legacy modules.
+`image_view::ImageInteraction` is the authoritative clickable/static mode consumed
+directly by the existing egui `render_image`. No conversion or duplicate state is
+introduced. The existing public module paths and all current adapters remain.
+
+When a host imports the core and adapter directly, pin both to the same published
+asset revision for one Cargo type identity. A core-only consumer resolves no egui,
+image decoder, resolver or transport dependency. This extraction changes no
+navigation, ID normalization, activation, image sizing, decode limits, colors or
+UI rendering algorithm. A Kumihimo view still needs its separate KG-01 API.
+
+From the asset directory, the focused owning checks are:
+
+```text
+cargo check --locked --offline -p handshake_embed_views_core -j 1
+cargo test --locked --offline -p handshake_embed_views_core -j 1
+cargo tree --locked --offline -p handshake_embed_views_core -e normal,build
+cargo check --locked --offline --tests -p handshake_embed_views -j 1
+cargo test --locked --offline -p handshake_embed_views --lib --test core_compatibility -j 1
+```
+
+Run the ten shared cases only in the core target. The seven retained image tests
+cover the unchanged adapter. The compatibility target feeds the core enum through
+public `render_image` and checks both click senses using a CPU egui frame; it does
+not create a GPU, capture pixels or prove a deployed Host. Heavy compilation waits
+for the actual resource owner's handoff. The normal publication helper must repeat
+these checks inside its isolated candidate, using that candidate's published sibling
+resolver. Preserved unpublished resolver work is not a publication dependency or
+an implied resolver release. Independent origin reread precedes Host adoption.
+
 ## Recovery and proof boundaries
 
 The host owns fetching/resolution, workspace routing, decode task cancellation, UI lifecycle, state persistence, accessibility wiring and user actions. This package neither fetches media nor starts processes. On decode failure, retain the typed resolver error and render the host error state. Re-resolve or refetch before retry when source bytes change; clear/remove stale texture handles. Reinitialize per-embed navigation and modal state when the host changes document identity.
 
-This assignment produced source only. No compilation, tests, lock generation, GPU/UI launch, decode execution or runtime proof was run. The 17 retained test declarations are unexecuted. Standalone dependency/source proof, required GUI/runtime acceptance, normal publication and independent canonical remote reread remain outstanding. Separate host adoption must consume a verified immutable source revision and prove its own integration. Existing host source remains the recovery point until then.
+The original extraction was source-only. The model extraction adds the focused proof boundary above; source preparation alone is not a runtime or publication verdict. No captured-pixel, GPU, Vulkan, deployed Host or physical x64 acceptance follows from its CPU model/adapter checks. Separate Host adoption must consume a verified immutable source revision and prove its own integration. Existing Host source remains the recovery point until then.
 
 </topic>
