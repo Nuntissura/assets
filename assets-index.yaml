@@ -512,6 +512,9 @@ assets:
   purpose: egui editor gutter and breakpoint model.
   capabilities:
   - egui editor gutter and breakpoint model.
+  - Canonical TextBuffer dependency pinned with text color helpers disabled; existing egui gutter adapter retained.
+  - Opt-in offscreen public-render proof for diagnostic hover, fold and breakpoint clicks, continuation exclusion
+    and captured pixels.
   manual: Notes/handshake_gutter/README.md
   packages:
   - name: handshake_gutter

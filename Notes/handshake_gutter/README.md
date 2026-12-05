@@ -1,14 +1,14 @@
 ---
 file_id: handshake-gutter-readme
 file_kind: package-readme
-updated_at: 2026-10-18
+updated_at: 2026-12-05
 ---
 
 <topic id="package-manual">
 
 # handshake_gutter
 
-Existing egui editor-gutter adapter and breakpoint model extracted from Handshake. All three Rust files and their existing inline tests are unchanged. This package depends on `egui = "0.33"` and canonical `handshake_text_mechanics` at `../../handshake_text_mechanics`. It is a GUI adapter, not a framework-independent mechanics package. Host consumers must use the same canonical `TextBuffer` identity.
+Existing egui editor-gutter adapter and breakpoint model extracted from Handshake. All three production Rust files and their existing inline tests are unchanged. This package retains `egui = "0.33"` and pins canonical `handshake_text_mechanics` at Git revision `cd2acf846766b3af8ab36b2538369c269047ea28`, with default features disabled. It uses only the text buffer API. The view still owns egui colors and is not toolkit-free. Host consumers must use the same exact `TextBuffer` package identity.
 
 ## API and use
 
@@ -35,6 +35,51 @@ The caller supplies the same folded/wrapped row order and geometry used by the e
 
 These APIs have no `Result` error channel. Host code owns UI lifecycle, valid geometry, row alignment, document routing, persistence and recovery. Re-render from host state after layout changes. Breakpoint state can be cloned before changes and restored by the host. No filesystem writes, processes or native-editor dependency are introduced here.
 
-This assignment produced source only. No compilation, tests, lock generation, GUI launch or runtime checks were executed. The assigned proof owner must run standalone checks and the required GUI behavior proof; retained source tests alone do not prove rendered interaction or layout. Required publication and independent canonical remote reread precede separate immutable host adoption. Existing host source remains the recovery point until adoption passes its own independent proof. No source acceptance or host integration is claimed.
+The assigned proof owner must run standalone checks and the required GUI behavior
+proof; retained helper tests alone do not prove rendered interaction or layout.
+The existing adapter, colors and default column settings are unchanged. This update
+does not add a toolkit-free view, remove egui, convert buffers or change Host pins.
+Coordinate all Notes consumers and the direct text dependency during later Host
+adoption. A different Git revision can produce a distinct `TextBuffer` type even if
+the source bytes match. Required publication and independent canonical reread precede
+that separate adoption; existing Host source remains its recovery point.
+
+## Owning checks and quiet rendered proof
+
+From the Assets repository, run:
+
+```text
+cargo check --manifest-path Notes/handshake_gutter/Cargo.toml --locked --tests -j 1
+cargo test --manifest-path Notes/handshake_gutter/Cargo.toml --locked --lib -j 1
+cargo tree --manifest-path Notes/handshake_gutter/Cargo.toml --locked -e normal,build
+```
+
+The graph must resolve one text package at the exact revision above. The existing
+egui view legitimately retains its color dependencies. The `gpu-proof` feature only
+selects the owning `gutter_render` integration target; default CPU tests create no
+adapter. `egui_kittest`, `image` and `serde_json` are dev dependencies, not a new view
+package or runtime rendering backend.
+
+The assigned evaluator reserves a compatible quiet GPU window and owns an external
+monotonic deadline, original process/Job handles and natural retirement. With a fresh
+absolute `GUTTER_ARTIFACT_DIR` outside the checkout, the owning rendered command is:
+
+```text
+cargo test --manifest-path Notes/handshake_gutter/Cargo.toml --locked --features gpu-proof --test gutter_render -j 1 -- --exact render_contract_gpu --nocapture --test-threads=1
+```
+
+Run this through that admitted supervisor, including inside the official isolated
+publication candidate. It invokes public `Gutter::render` with live input, dwells on
+the original diagnostic, separately clicks fold and breakpoint targets, and checks
+continuation rows have no number, marker or click while preserving row pitch. It
+captures and decodes `gutter-base.png`, `gutter-hover.png` and `gutter-actions.png`,
+and records actual adapter information and observations in `gutter-result.json`.
+The test starts its 60-second deadline before adapter creation. Adapter unavailability,
+timeout, missing pixels or failed assertions are not a rendered pass. A report's
+`CAPTURED` status describes evidence only; acceptance also requires actual test and
+supervisor numeric success, complete natural retirement and checked releases.
+Default adapter selection may use software rendering; report the actual adapter
+without inferring hardware identity. No visible native window or forced device loss
+is needed. This standalone proof does not accept a deployed Host or its x64 app gate.
 
 </topic>

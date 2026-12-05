@@ -7,5 +7,17 @@ edition = "2021"
 publish = false
 
 [dependencies]
-handshake_text_mechanics = { git = "https://github.com/Nuntissura/assets.git", rev = "9339227c05a813600db1fa4cdb71b9b9988d5992" }
+handshake_text_mechanics = { git = "https://github.com/Nuntissura/assets.git", rev = "cd2acf846766b3af8ab36b2538369c269047ea28", default-features = false }
 egui = "0.33"
+
+[dev-dependencies]
+egui_kittest = { version = "=0.33.3", default-features = false, features = ["wgpu"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde_json = "1"
+
+[features]
+gpu-proof = []
+
+[[test]]
+name = "gutter_render"
+required-features = ["gpu-proof"]
