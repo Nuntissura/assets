@@ -46,8 +46,9 @@ pub mod grapheme;
 pub mod linebreak;
 
 pub use bidi::{
-    base_direction, reorder_line, shaping_limitation, ComplexScript, Direction, ReorderedLine,
-    ShapingLimitation, VisualRun, RTL_CARET_ARROW_SEMANTICS, SHAPING_FOLLOW_ON_POINTER,
+    base_direction, reorder_line, reorder_paragraphs, shaping_limitation, ComplexScript, Direction,
+    ReorderedLine, ReorderedParagraph, ShapingLimitation, VisualRun, RTL_CARET_ARROW_SEMANTICS,
+    SHAPING_FOLLOW_ON_POINTER,
 };
 pub use counts::{char_count, word_count};
 pub use grapheme::{

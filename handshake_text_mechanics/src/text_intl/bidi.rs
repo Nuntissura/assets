@@ -107,6 +107,70 @@ pub struct ReorderedLine {
     pub runs: Vec<VisualRun>,
 }
 
+/// One paragraph's visual content and its unchanged separator in the original text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReorderedParagraph {
+    /// Global UTF-8 byte range of the paragraph content, excluding its separator.
+    pub logical_range: std::ops::Range<usize>,
+    /// Global UTF-8 byte range of the unchanged suffix separator, or an empty range.
+    pub separator_range: std::ops::Range<usize>,
+    /// Separator-free visual content. Run ranges address the complete original input.
+    pub line: ReorderedLine,
+}
+
+/// Reorder every Unicode bidi paragraph without reordering or dropping separators.
+///
+/// Paragraph boundaries follow the locked `unicode-bidi` classification. CRLF is
+/// retained as one separator; U+2028 is whitespace within a bidi paragraph, not a
+/// paragraph separator. Empty input and a trailing separator retain an empty final
+/// paragraph. Paint `line.visual_text`, then the original `separator_range` slice.
+/// All ranges, including `line.runs`, use global original UTF-8 byte offsets.
+pub fn reorder_paragraphs(text: &str) -> Vec<ReorderedParagraph> {
+    let info = BidiInfo::new(text, None);
+    let mut source = info.paragraphs.iter().peekable();
+    let mut result = Vec::with_capacity(info.paragraphs.len() + 1);
+    while let Some(paragraph) = source.next() {
+        let start = paragraph.range.start;
+        let mut end = paragraph.range.end;
+        let mut content_end = end;
+        if let Some((offset, last)) = text[paragraph.range.clone()].char_indices().next_back() {
+            let offset = start + offset;
+            if info.original_classes[offset] == unicode_bidi::BidiClass::B {
+                content_end = offset;
+                if last == '\r'
+                    && source
+                        .peek()
+                        .is_some_and(|next| &text[next.range.clone()] == "\n")
+                {
+                    end = source.next().unwrap().range.end;
+                }
+            }
+        }
+        let mut line = reorder_line(&text[start..content_end]);
+        for run in &mut line.runs {
+            run.logical_range.start += start;
+            run.logical_range.end += start;
+        }
+        result.push(ReorderedParagraph {
+            logical_range: start..content_end,
+            separator_range: content_end..end,
+            line,
+        });
+    }
+    if result.is_empty()
+        || result
+            .last()
+            .is_some_and(|last| !last.separator_range.is_empty())
+    {
+        result.push(ReorderedParagraph {
+            logical_range: text.len()..text.len(),
+            separator_range: text.len()..text.len(),
+            line: reorder_line(""),
+        });
+    }
+    result
+}
+
 impl ReorderedLine {
     /// True when this reorder is the IDENTITY: the visual text equals the original input and the line is a
     /// single LTR run. For any pure-LTR line (Latin/Cyrillic/CJK/digits) the bidi pass MUST be a no-op
