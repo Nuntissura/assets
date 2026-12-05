@@ -7,5 +7,5 @@ edition = "2021"
 publish = false
 
 [dependencies]
-handshake_text_mechanics = { git = "https://github.com/Nuntissura/assets.git", rev = "9339227c05a813600db1fa4cdb71b9b9988d5992" }
+handshake_text_mechanics = { git = "https://github.com/Nuntissura/assets.git", rev = "cd2acf846766b3af8ab36b2538369c269047ea28", default-features = false }
 regex = "1"

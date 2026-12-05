@@ -487,6 +487,7 @@ assets:
   purpose: In-file literal and regular-expression search and replacement.
   capabilities:
   - In-file literal and regular-expression search and replacement.
+  - Toolkit-free standalone search and replace using the pinned canonical text buffer with color features disabled.
   manual: Notes/handshake_find_replace/README.md
   packages:
   - name: handshake_find_replace
