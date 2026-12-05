@@ -1,0 +1,10 @@
+[package]
+name = "packet-flow"
+version = "0.1.0"
+edition = "2021"
+description = "Work-packet board rules as an adapter over the taskboard asset: seven statuses, move rules, card rank and checkout lease"
+publish = false
+
+[dependencies]
+# Used exactly as published; nothing in it is changed from here.
+taskboard = { path = "../../taskboard" }

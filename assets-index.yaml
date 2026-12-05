@@ -2695,6 +2695,33 @@ assets:
   governance:
     mode: none
   work_scope: assets/face-measure
+- id: PACKET-FLOW-ASSET-001
+  name: packet-flow
+  path: assets/packet-flow
+  kind: asset
+  purpose: Work-packet board rules as an adapter over the taskboard asset; seven statuses, move rules, card rank
+    and checkout lease.
+  capabilities:
+  - Seven work-packet statuses mapped onto the three taskboard statuses
+  - Move rules that return field edits or a plain-language refusal
+  - Gapped card rank and column order
+  - Checkout lease with free, held and stale states and RFC 3339 times
+  status: source-present
+  rationale: The taskboard asset owns three task statuses and revision fencing and is in planning mode, so it cannot
+    take work-packet rules now. This adapter leaves taskboard unchanged, depends on it for the status, title and
+    text contract, and adds the file-backed work-packet rules that CUI-Studio and Handshake share.
+  manual: assets/packet-flow/README.md
+  contract: assets/packet-flow/README.md
+  packages:
+  - name: packet-flow
+    manifest: assets/packet-flow/Cargo.toml
+    version: 0.1.0
+    api: assets/packet-flow/src/lib.rs
+    depends_on:
+    - taskboard
+  governance:
+    mode: none
+  work_scope: assets/packet-flow
 drafts:
 - id: HANDSHAKE-SWARM-STATE-DRAFT-001
   path: hskernel/crates/handshake_swarm_state
