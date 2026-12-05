@@ -555,6 +555,7 @@ assets:
   purpose: Text rename edit mechanics using canonical text buffers.
   capabilities:
   - Text rename edit mechanics using canonical text buffers.
+  - Toolkit-free text dependency with one pinned canonical TextBuffer identity.
   manual: Notes/handshake_rename/README.md
   packages:
   - name: handshake_rename

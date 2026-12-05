@@ -1,14 +1,14 @@
 ---
 file_id: handshake-rename-readme
 file_kind: package-readme
-updated_at: 2026-10-18
+updated_at: 2026-12-05
 ---
 
 <topic id="package-manual">
 
 # handshake_rename
 
-Workspace-edit preview and rename application extracted from the existing Handshake MT-048 package. All three Rust files and six inline tests are unchanged. The package uses the canonical `handshake_text_mechanics` at `../../handshake_text_mechanics`. Consumers passing `TextBuffer` must use the same crate identity.
+Workspace-edit preview and rename application extracted from the existing Handshake MT-048 package. All three Rust files and six inline tests are unchanged. The package pins canonical `handshake_text_mechanics` at Git revision `cd2acf846766b3af8ab36b2538369c269047ea28`, with default features disabled. Consumers passing `TextBuffer` must use that exact package identity.
 
 ## API and use
 
@@ -36,6 +36,27 @@ assert_eq!(renamed, "let total = 1;");
 
 Caller-owned host code supplies occurrence discovery, user decisions, open-buffer storage, authorization and undo. This package has no GUI or Core/native dependency. Dependencies are canonical text mechanics and `lsp-types = "0.95"`; the existing dev dependency is `tempfile = "3"`.
 
-This assignment produced source only. No compilation, tests, lock generation or runtime file writes were executed. Required standalone proof, normal publication and independent canonical remote reread precede separate immutable host adoption. Existing host source remains the recovery point until adoption is independently proven. No source acceptance or host integration is claimed here.
+This dependency update preserves all Rust source and existing cases, including BYTE
+columns, edit ordering, partial writes and recovery. The existing locked LSP and
+other dependency versions stay unchanged. Its standalone graph excludes `ecolor`
+and `emath`; no color API is used.
+
+Coordinate later Host adoption of all Notes packages and the direct text dependency
+together. `TextBuffer` from a different Git revision may be a distinct Rust type even
+when its source bytes match. Preserve the compatible caller `lsp_types` identity too.
+No Host pin, file-write policy or buffer conversion layer is changed here. Existing
+Host source remains the recovery point until that adoption is independently proven.
+
+Run the owning commands from the Assets repository:
+
+```text
+cargo check --manifest-path Notes/handshake_rename/Cargo.toml --locked --tests -j 1
+cargo test --manifest-path Notes/handshake_rename/Cargo.toml --locked -j 1
+cargo tree --manifest-path Notes/handshake_rename/Cargo.toml --locked -e normal,build
+```
+
+Verify one resolved text package at the pinned revision without color dependencies.
+Standalone proof, normal publication and independent canonical reread precede
+separate Host adoption and do not replace historical MT-189 acceptance.
 
 </topic>
