@@ -325,6 +325,7 @@ assets:
   capabilities:
   - Text buffer, cursor, Unicode layout, formatting edits, and navigation history.
   - Paragraph-aware Unicode bidi visual runs with global UTF-8 byte offsets and preserved paragraph separators.
+  - Toolkit-free build and bracket palette indices with default-compatible optional ecolor helpers.
   manual: handshake_text_mechanics/README.md
   packages:
   - name: handshake_text_mechanics

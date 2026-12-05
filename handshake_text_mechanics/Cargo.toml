@@ -7,8 +7,12 @@ edition = "2021"
 publish = false
 
 [dependencies]
-ecolor = { version = "0.33", default-features = false }
+ecolor = { version = "0.33", default-features = false, optional = true }
 ropey = "1.6"
 unicode-segmentation = "1.13"
 unicode-linebreak = "0.1"
 unicode-bidi = "0.3"
+
+[features]
+default = ["ecolor"]
+ecolor = ["dep:ecolor"]

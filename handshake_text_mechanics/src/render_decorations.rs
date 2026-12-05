@@ -8,7 +8,7 @@
 //!    (a bracket is active when the cursor is immediately BEFORE an opening bracket OR immediately AFTER
 //!    a closing bracket). Bounded to a fixed look-ahead/behind window (RISK-003 / MC-003) so an
 //!    unmatched bracket in a multi-MB file never becomes an O(n)-per-frame scan.
-//! 2. [`bracket_pair_colors`] — bracket-pair colorization. Each bracket is colored by its nesting depth
+//! 2. [`bracket_pair_color_indices`] — bracket-pair colorization. Each bracket is colored by its nesting depth
 //!    modulo the palette length, matching VS Code's `bracketPairColorization`. A SHARED depth counter
 //!    across bracket families drives the color index (VS Code increments depth on ANY open bracket),
 //!    while [`find_matching_bracket`] matches partners only within the SAME family (note 67) — these two
@@ -19,11 +19,8 @@
 //!
 //! ## Colors come from the theme layer (CONTROL-4 — no hardcoded hex)
 //!
-//! This module computes GEOMETRY and COLOR INDICES only. The actual `egui::Color32` values (the
-//! bracket-pair palette and the two indent-guide tokens) live in `theme/palette.rs` and are passed in by
-//! the panel paint path. There is deliberately NO opaque color literal in this file so the
-//! `no_hardcoded_color32_outside_theme_module` guard stays GREEN (the guard scans every line, including
-//! comments, for the opaque-hex constructor form).
+//! The host supplies its palette. Index APIs have no color dependency; the default-enabled `ecolor`
+//! feature preserves the original `Color32` helpers over the same bracket walk.
 //!
 //! ## v1 limitation: string/comment brackets (RISK-004 / MC-004)
 //!
@@ -34,6 +31,7 @@
 
 use std::ops::Range;
 
+#[cfg(feature = "ecolor")]
 use ecolor::Color32;
 
 use super::buffer::TextBuffer;
@@ -220,39 +218,15 @@ fn scan_backward_for_open(
 /// theme — never a divide-by-zero).
 ///
 /// Pure over a borrowed buffer; no mutation.
+#[cfg(feature = "ecolor")]
 pub fn bracket_pair_colors(
     buffer: &TextBuffer,
     visible_byte_range: Range<usize>,
     palette: &[Color32],
 ) -> Vec<(Range<usize>, Color32)> {
-    if palette.is_empty() {
-        return Vec::new();
-    }
-    let len = buffer.len_bytes();
-    let start = visible_byte_range.start.min(len);
-    let end = visible_byte_range.end.min(len).max(start);
-    let text = buffer.byte_slice_to_string(start..end);
-    let bytes = text.as_bytes();
-
-    let mut out: Vec<(Range<usize>, Color32)> = Vec::new();
-    // A single shared depth counter across families. An open bracket is colored at the CURRENT depth and
-    // then increments depth; a close bracket decrements first and is colored at the now-CURRENT (outer)
-    // depth, so an open and its matching close share the same color (VS Code parity).
-    let mut depth: usize = 0;
-    for (i, &b) in bytes.iter().enumerate() {
-        if BracketKind::opening(b).is_some() {
-            let color = palette[depth % palette.len()];
-            let abs = start + i;
-            out.push((abs..abs + 1, color));
-            depth += 1;
-        } else if BracketKind::closing(b).is_some() {
-            depth = depth.saturating_sub(1);
-            let color = palette[depth % palette.len()];
-            let abs = start + i;
-            out.push((abs..abs + 1, color));
-        }
-    }
-    out
+    bracket_pairs(buffer, &[visible_byte_range], palette.len(), |index| {
+        palette[index]
+    })
 }
 
 /// Like [`bracket_pair_colors`] but over a list of sorted, non-overlapping byte SEGMENTS — the visible
@@ -267,17 +241,46 @@ pub fn bracket_pair_colors(
 /// window start). Passing one segment covering the whole window is exactly [`bracket_pair_colors`].
 ///
 /// Pure over a borrowed buffer; no mutation.
+#[cfg(feature = "ecolor")]
 pub fn bracket_pair_colors_in_segments(
     buffer: &TextBuffer,
     segments: &[Range<usize>],
     palette: &[Color32],
 ) -> Vec<(Range<usize>, Color32)> {
-    if palette.is_empty() {
+    bracket_pairs(buffer, segments, palette.len(), |index| palette[index])
+}
+
+/// Bracket byte ranges and palette indices, available without the `ecolor` feature.
+/// Depth starts at zero within the window; a zero palette length returns no entries.
+pub fn bracket_pair_color_indices(
+    buffer: &TextBuffer,
+    visible_byte_range: Range<usize>,
+    palette_len: usize,
+) -> Vec<(Range<usize>, usize)> {
+    bracket_pair_color_indices_in_segments(buffer, &[visible_byte_range], palette_len)
+}
+
+/// Palette indices over sorted, non-overlapping visible byte segments.
+/// Hidden bytes are not scanned; shared nesting depth continues across segments.
+pub fn bracket_pair_color_indices_in_segments(
+    buffer: &TextBuffer,
+    segments: &[Range<usize>],
+    palette_len: usize,
+) -> Vec<(Range<usize>, usize)> {
+    bracket_pairs(buffer, segments, palette_len, |index| index)
+}
+
+fn bracket_pairs<T>(
+    buffer: &TextBuffer,
+    segments: &[Range<usize>],
+    palette_len: usize,
+    value: impl Fn(usize) -> T,
+) -> Vec<(Range<usize>, T)> {
+    if palette_len == 0 {
         return Vec::new();
     }
     let len = buffer.len_bytes();
-    let mut out: Vec<(Range<usize>, Color32)> = Vec::new();
-    // The SAME shared-depth coloring walk as `bracket_pair_colors`, continued across segments.
+    let mut out = Vec::new();
     let mut depth: usize = 0;
     for seg in segments {
         let start = seg.start.min(len);
@@ -285,13 +288,13 @@ pub fn bracket_pair_colors_in_segments(
         let text = buffer.byte_slice_to_string(start..end);
         for (i, &b) in text.as_bytes().iter().enumerate() {
             if BracketKind::opening(b).is_some() {
-                let color = palette[depth % palette.len()];
+                let color = value(depth % palette_len);
                 let abs = start + i;
                 out.push((abs..abs + 1, color));
                 depth += 1;
             } else if BracketKind::closing(b).is_some() {
                 depth = depth.saturating_sub(1);
-                let color = palette[depth % palette.len()];
+                let color = value(depth % palette_len);
                 let abs = start + i;
                 out.push((abs..abs + 1, color));
             }
@@ -466,6 +469,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "ecolor")]
     fn bracket_pair_colors_assign_depth_modulo_palette() {
         // Three palette colors; a 3-deep nest assigns indices 0,1,2 then the closes mirror them.
         let palette = [
@@ -505,6 +509,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "ecolor")]
     fn empty_palette_is_safe() {
         let buf = TextBuffer::new("()");
         assert!(
