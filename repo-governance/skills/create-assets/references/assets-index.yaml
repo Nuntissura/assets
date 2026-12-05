@@ -515,6 +515,7 @@ assets:
   - Canonical TextBuffer dependency pinned with text color helpers disabled; existing egui gutter adapter retained.
   - Opt-in offscreen public-render proof for diagnostic hover, fold and breakpoint clicks, continuation exclusion
     and captured pixels.
+  - Dependency-free breakpoint core consumed directly by the existing egui adapter through compatible public re-exports.
   manual: Notes/handshake_gutter/README.md
   packages:
   - name: handshake_gutter
@@ -523,7 +524,14 @@ assets:
     api: Notes/handshake_gutter/src/lib.rs
     role: host-gui-adapter
     depends_on:
+    - handshake_gutter_core
     - handshake_text_mechanics
+  - name: handshake_gutter_core
+    manifest: Notes/handshake_gutter/core/Cargo.toml
+    version: 0.1.0
+    api: Notes/handshake_gutter/core/src/lib.rs
+    role: logic
+    depends_on: []
   source_url: https://github.com/Nuntissura/assets/tree/codex/handpick/Notes/handshake_gutter
   governance:
     mode: none

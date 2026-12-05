@@ -855,10 +855,15 @@ version = "0.1.0"
 dependencies = [
  "egui",
  "egui_kittest",
+ "handshake_gutter_core",
  "handshake_text_mechanics",
  "image",
  "serde_json",
 ]
+
+[[package]]
+name = "handshake_gutter_core"
+version = "0.1.0"
 
 [[package]]
 name = "handshake_text_mechanics"
