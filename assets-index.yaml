@@ -421,6 +421,7 @@ assets:
   purpose: Code folding, outline, sticky-scroll, and file-symbol mechanics.
   capabilities:
   - Code folding, outline, sticky-scroll, and file-symbol mechanics.
+  - Toolkit-free text dependency with one pinned canonical TextBuffer identity.
   manual: Notes/handshake_code_structure/README.md
   packages:
   - name: handshake_code_structure

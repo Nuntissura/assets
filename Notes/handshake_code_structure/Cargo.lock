@@ -22,21 +22,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ecolor"
-version = "0.33.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "71ddb8ac7643d1dba1bb02110e804406dd459a838efcb14011ced10556711a8e"
-dependencies = [
- "emath",
-]
-
-[[package]]
-name = "emath"
-version = "0.33.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "491bdf728bf25ddd9ad60d4cf1c48588fa82c013a2440b91aa7fc43e34a07c32"
-
-[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -67,9 +52,8 @@ dependencies = [
 [[package]]
 name = "handshake_text_mechanics"
 version = "0.1.0"
-source = "git+https://github.com/Nuntissura/assets.git?rev=9339227c05a813600db1fa4cdb71b9b9988d5992#9339227c05a813600db1fa4cdb71b9b9988d5992"
+source = "git+https://github.com/Nuntissura/assets.git?rev=cd2acf846766b3af8ab36b2538369c269047ea28#cd2acf846766b3af8ab36b2538369c269047ea28"
 dependencies = [
- "ecolor",
  "ropey",
  "unicode-bidi",
  "unicode-linebreak",
