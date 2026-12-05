@@ -1,7 +1,7 @@
 schema_version: taskboard.owner-template-adoption.v1
 kind: owner_template_adoption
 alignment_id: ALIGN-TASKBOARD-v1
-updated_at: '2026-10-11'
+updated_at: '2026-12-05'
 scope:
   project_id: TASKBOARD
   module_root: .
@@ -10,10 +10,11 @@ scope:
   sibling_projects_in_scope: false
 selection:
   method: HSRepoTemplate Mode B
-  operation_mode: planning
+  operation_mode: model_operated
+  operation_mode_decision: Operator decision 2026-12-05; the planning-only selection is retired, the module is in execution
   repository_bootstrapped: false
   stock_coding_workflow_selected: false
-  product_execution_activated: false
+  product_execution_activated: true
 template_inputs:
   pack_id: HANDSHAKE-PROJECT-BASE-v1
   version: 40

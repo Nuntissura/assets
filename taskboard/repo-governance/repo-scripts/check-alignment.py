@@ -143,8 +143,8 @@ def main():
     require(board['projection']['source_set_generation'] == work['generation'], 'Board generation stale')
     require(board['projection']['source_set_digest'] == 'sha256:' + hashlib.sha256((ROOT / 'repo-governance/registry/work-packets.yaml').read_bytes()).hexdigest(), 'Board source digest stale')
     require(board['summary']['total_work_packets'] == len(work['entries']), 'Board count differs from canonical registry')
-    require(not work['entries'] and not board['work_packets'], 'Planning registry now contains work; reassess projection workflow')
-    print(json.dumps({'status':'PASS', 'checks':['specification','module_build_unit','maintenance_shape_and_refs','template_pins','authority_mirror','topology','id_registry','planning_board'] + (['original_bytes_preserved'] if args.preservation else []),
+    require(len(board['work_packets']) == len(work['entries']), 'Board work packets differ from canonical registry')
+    print(json.dumps({'status':'PASS', 'checks':['specification','module_build_unit','maintenance_shape_and_refs','template_pins','authority_mirror','topology','id_registry','board_registry'] + (['original_bytes_preserved'] if args.preservation else []),
                       'specification_report':spec,'module_report':module_report,
                       'proves_product_behavior':False,'full_repository_bootstrap':False}, indent=2))
 

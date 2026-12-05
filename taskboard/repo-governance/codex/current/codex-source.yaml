@@ -1,6 +1,6 @@
 schema_version: taskboard.scoped-authority.v1
 authority_id: AUTH-TASKBOARD-v1
-revision: 1
+revision: 2
 scope: .
 rules:
 - rule_id: TASKBOARD-SCOPE-001
@@ -27,9 +27,10 @@ rules:
     current specification and facts, research new behavior and record red-team controls
     before deriving bounded WP/MT contracts; no stub authorizes implementation.
 - rule_id: TASKBOARD-ACTIVATE-001
-  requirement: Planning is the selected mode. Require explicit mode selection and
-    resolved activation dependencies before executable WP/MT contracts; do not invent
-    controller commands, claims, verdicts, worktrees or receipts.
+  requirement: Model-operated execution is the selected mode by operator decision
+    of 2026-12-05; the earlier planning-only selection is retired and no longer blocks
+    executable WP/MT contracts. Do not invent controller commands, claims, verdicts,
+    worktrees or receipts.
 - rule_id: TASKBOARD-PROOF-001
   requirement: Run the declared structural check after governance changes; run only
     proof affected by changed product inputs. Structural pass does not prove runtime

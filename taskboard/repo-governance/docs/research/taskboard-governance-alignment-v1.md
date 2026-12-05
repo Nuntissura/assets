@@ -195,3 +195,9 @@ There is a concrete local alignment dependency: `check-alignment.py` explicitly 
 No product code, canonical specification, template source, mode, active contract, work registry or projection is changed by this evaluation. It does not establish controller release, SurrealDB integration, host compatibility or runtime acceptance. The current authoritative spec remains the hosted taskboard contract until the accepted refinement is archived/enriched through its existing update protocol.
 
 </topic>
+
+<topic id="mode-update" status="recorded" updated_at="2026-12-05">
+
+Operator decision 2026-12-05: the planning-only selection is retired and the module is in execution. Statements above that the local authority selects planning, or that the checker requires an empty work registry, describe the state inspected on 2026-10-13 and no longer hold. Current authority: `repo-governance/codex/current/codex-source.yaml` rule TASKBOARD-ACTIVATE-001.
+
+</topic>

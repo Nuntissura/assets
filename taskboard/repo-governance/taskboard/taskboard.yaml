@@ -12,9 +12,9 @@ projection:
 eligibility_contract:
   evaluator: null
   source: repo-governance/registry/work-packets.yaml
-  mode: planning
+  mode: model_operated
   availability_is_advisory: true
-  executable_microtasks: false
+  executable_microtasks: true
 summary:
   total_work_packets: 0
   by_lane:

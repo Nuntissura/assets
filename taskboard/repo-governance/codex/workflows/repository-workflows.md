@@ -1,7 +1,7 @@
 ---
 file_id: TASKBOARD-WORKFLOWS-v1
 file_kind: workflow-navigation
-updated_at: 2026-10-11
+updated_at: 2026-12-05
 ---
 
 <topic id="module-alignment">
@@ -18,7 +18,7 @@ must be reconciled with the consumer's source/artifact pins before being accepte
 <topic id="future-work">
 
 Canonical workflow rules are `../current/codex-source.yaml`. New work uses the pinned refinement,
-WP/MT and state owners; registry entries are planning-only until authorized activation resolves.
+WP/MT and state owners; registry entries may be executed by the model (operator decision 2026-12-05).
 No module worktree, controller receipt or executable microtask is created by this alignment.
 Read `.assets` Git state through the actual parent root and preserve unrelated uncommitted work.
 Use the existing domain proof for Rust changes and consumer-owned diagnostics for browser/host changes.
