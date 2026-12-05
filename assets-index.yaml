@@ -443,6 +443,7 @@ assets:
   purpose: Line diff and base-aligned three-way text merge.
   capabilities:
   - Line diff and base-aligned three-way text merge.
+  - Toolkit-free text dependency with one pinned canonical TextBuffer identity.
   manual: Notes/handshake_diff_merge/README.md
   packages:
   - name: handshake_diff_merge

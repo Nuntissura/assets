@@ -1,14 +1,14 @@
 ---
 file_id: handshake-diff-merge-readme
 file_kind: package-readme
-updated_at: 2026-10-18
+updated_at: 2026-12-05
 ---
 
 <topic id="package-manual">
 
 # handshake_diff_merge
 
-Reusable line diff and base-aligned three-way text merge extracted from the existing Handshake package. The Rust source and its 13 inline tests are unchanged. The package uses the canonical `handshake_text_mechanics` at `../../handshake_text_mechanics`; callers must use that same crate identity for `TextBuffer`.
+Reusable line diff and base-aligned three-way text merge extracted from the existing Handshake package. The Rust source and its 13 inline tests are unchanged. The package pins canonical `handshake_text_mechanics` at Git revision `cd2acf846766b3af8ab36b2538369c269047ea28`, with default features disabled; callers passing `TextBuffer` must use that exact package identity.
 
 ## API and use
 
@@ -37,6 +37,23 @@ assert!(!diff.is_empty());
 
 These APIs return values directly, with no `Result` error channel, storage, processes or GUI dependency. The caller owns input selection, conflict decisions, persistence and undo. Keep the original buffers to recover or recompute a merge plan; applying a plan does not mutate them. Use plans with the buffers from which they were computed. No `TextBuffer` or cursor implementation is copied here. Dependencies are `similar = "2"`, `serde_json = "1"`, and the canonical text-mechanics package.
 
-This extraction is source-only. Its existing tests have not been executed in this assignment, no lock has been generated, and no source acceptance or host integration is claimed. The assigned proof owner must prepare dependency pins and run the required standalone checks before publication acceptance. A separate host-adoption task must consume the independently verified immutable source revision. Existing host sources remain the recovery point until that adoption passes its own proof.
+This dependency update preserves all Rust source and existing test cases. Its standalone
+graph excludes `ecolor` and `emath`; no color API is used. It does not update Host pins.
+A Host sharing buffers with this package must adopt the exact text revision above,
+not merely another revision containing equal source. Coordinate all Notes consumers
+and the direct text dependency together; do not copy or convert `TextBuffer`.
+Existing Host sources remain the recovery point until that adoption passes its proof.
+
+Run the owning commands from the Assets repository:
+
+```text
+cargo check --manifest-path Notes/handshake_diff_merge/Cargo.toml --locked --tests -j 1
+cargo test --manifest-path Notes/handshake_diff_merge/Cargo.toml --locked -j 1
+cargo tree --manifest-path Notes/handshake_diff_merge/Cargo.toml --locked -e normal,build
+```
+
+The 13 existing cases cover diff and three-way merge. Verify one resolved text package
+at the pinned revision without color dependencies; standalone proof and independent
+publication reread do not establish Host adoption or replace historical MT-189 results.
 
 </topic>
