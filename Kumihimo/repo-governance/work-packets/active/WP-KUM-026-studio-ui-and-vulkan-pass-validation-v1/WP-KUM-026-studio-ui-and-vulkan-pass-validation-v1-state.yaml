@@ -1,7 +1,7 @@
 schema_version: kumihimo.wp-state.v1
 wp_id: WP-KUM-026-studio-ui-and-vulkan-pass-validation-v1
-generation: 9
-phase: active
+generation: 11
+phase: done
 owner: 01a17374-1d96-7e02-9aea-77b0f62f20dc
 changed_files:
 - product/kumihimo-ui/Cargo.toml
@@ -135,9 +135,35 @@ proof:
   pixel_scope: Existing internal assertion output; no new raw capture claim
   first_preflight: Original attempt01 rejected before output/Cargo/GPU creation; cross-call environment digest differed.
     Preserved, not counted as a pass.
-blockers:
-- Official isolated candidate checks, guarded publication and independent origin reread remain unperformed.
-- Host temporarily owns the brief two offline metadata resolutions; no asset Cargo during that gap.
-next_action: Finish exact candidate config/absence binding, then run only the affected owning checks and two existing
-  GPU operations inside the official helper candidate after actual resource handback. Preserve prior standalone76+1+5
-  evidence.
+- kind: official_isolated_candidate_publication
+  status: independently_verified
+  revision: 022f055d401bcaa8f13ee4e084c87ebaaccdb877
+  tree: 562b9b6598681a46c9a46e9454e631781b194abd
+  source_paths: 68
+  total_published_paths: 70
+  unrelated_tree_entries_preserved: 3360
+  owning_checks: 7
+  helper_exit: 0
+  candidate_borrowed: One executed body; exact raw CPU/GPU pixels; seven passes; native0/Job2-0-0/99checkedcloses
+  candidate_legacy: Five executed cases; source-defined parity bounds; native0/Job2-0-0/85checkedcloses
+  independent_runtime_reviewer: proof_adapter
+  independent_origin_reader: dependency_authority
+  candidate_cpu_evidence: Official helper numeric success establishes selected commands succeeded. Successful CPU
+    output is discarded by helper; no invented new case-count captures.
+  validation_layer: absent
+- kind: final_physical_resource_release
+  status: released
+  owned_vctip_pid: 37116
+  natural_retirement_observed_utc: '2026-12-06T01:02:52.2233505Z'
+  fresh_empty_compiler_census_utc: '2026-12-06T01:04:54.8252129Z'
+  monitor_exit: 0
+  no_process_stop: true
+  remaining_lease: none
+blockers: []
+next_action: Owning Host may adopt the independently verified canonical product revision under its separate gates.
+  Continue queued KG03/04/05 asset capabilities as separate bounded units using the now-published UI/text consumers;
+  coordinate new compiler/GPU use first.
+remaining_external_acceptance:
+- Host S4 adoption and actual device authorization, including KG03/04/05 predecessors
+- Physical x64 hardware and any validation-layer-on acceptance
+- Other Studio lanes remain paused; this release covers only UI tree/text adapter and Vulkan UI pass
