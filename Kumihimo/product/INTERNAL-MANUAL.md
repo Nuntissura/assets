@@ -143,7 +143,7 @@ The core and content packages do not require Servo or WGPU. Choose the graphics 
 
 The two imported UI lanes are undergoing independent validation. These three new packages declare Rust 1.97.1 or newer. Their original Studio revisions are `12133fdfcf9ce0627d2c5915b3b0157b4a4f8452` for the tree/text adapter and `88b5500c90b212e2c13702b3732816f19a6b42c3` for the Vulkan pass. Later Studio frame/spine source is not included. Existing desktop and web adapters remain available.
 
-`Panel::update` builds the tree, `Panel::display_list` emits drawing data, and `paint::paint` renders it into an RGBA8 `Canvas`. Hosts provide text through `TextPort`. `Text::shape_diagnostics()` reports a bounded refusal count and the last typed shaping error without retaining labels. The current ID grammar and generated Dark/Light token values remain the defaults; host-supplied ID policy, token/motion inputs and complete multilingual text mechanics are separate outstanding capabilities.
+`Panel::update` builds the tree, `Panel::display_list` emits drawing data, and `paint::paint` renders it into an RGBA8 `Canvas`. Hosts provide text through `TextPort`. `Text::shape_diagnostics()` reports a bounded refusal count and the last typed shaping error without retaining labels. The current ID grammar and generated Dark/Light token values remain the defaults. The additive host author-ID policy is described below; token/motion inputs and complete multilingual text mechanics remain separate outstanding capabilities.
 
 The legacy Vulkan `Owner` and `UiPass` manage their own asset-local submission path. An operation timeout refuses further work but does not establish GPU completion. Submitted staging remains retained; final legacy teardown can wait beyond the operation timeout for completion or observed device loss. The separate `borrowed::PassObjects` API records commands for an asynchronous host without using that owned submission path.
 
@@ -158,6 +158,20 @@ The legacy Vulkan `Owner` and `UiPass` manage their own asset-local submission p
 [KUM-UI-HOST-004] The host retains every referenced object across pending work, aborts, refusals and timeouts until its actual release decision. It then calls unsafe `PassObjects::destroy` with the original generation and actual retirement or retained-handle authorization, before releasing the device lease. The returned object has no GPU-owning `Drop`; omitting explicit destruction abandons handles rather than making in-flight destruction safe. A release enum is a statement of caller authority, not a proof producer.
 
 The current WP-KUM-026 round has independent source reviews and scoped runtime qualification: 76 distinct CPU cases and one borrowed GPU fixture passed as x64 executables on Windows ARM64. The Adreno X2-85 capture matched its CPU reference exactly across seven atlas passes. The Khronos validation layer was absent, so no validation-layer coverage is claimed. The five existing legacy `UiPass::draw` GPU cases also passed with independent closed-evidence qualification: four-scale primitive/gallery parity, cold/warm/reset/growth, refused-frame cleanup and split staging uploads. Their original Job retired naturally; this assertion-output proof is separate from the borrowed fixture captured pixels. Normal isolated publication-candidate checks remain required. Physical x64 hardware acceptance, Host adoption and production device authorization remain separate. Follow WP-KUM-026 and the repository's current single-compiler and GPU admission rules before running proof commands.
+
+</topic>
+
+<topic id="host-author-ids">
+
+## Host author IDs
+
+`semantic::AuthorIdPolicy: Sync` supplies `valid_author_id`, `stable_id`, `node_key` and `collision_key`. The last method returns a canonical key for the host's additional collision rule. `Panel::update_with_author_ids` takes the ordinary update inputs followed by the policy, a `u64` policy revision and the view closure. The default `Panel::update`, public `Builder`, `Tree` and `Node` contracts retain their original behavior.
+
+A successful custom build stores its resolved stable strings and numeric keys. Read them through `Panel::semantic(max_nodes)`. The older free `semantic::semantic(tree, max_nodes)` always uses the default ID derivation; it cannot recover a custom policy from a plain `Tree`. Empty author IDs remain decorative and do not call the policy.
+
+The host keeps its author constants, model-route mapping and cross-panel or window namespaces. Callbacks must return deterministic values independent of sibling position for a given revision. Change `policy_revision` whenever any rule or mapping changes. This revision participates in the retained cache, including when its value is zero. The policy is borrowed only while building and is not retained by the panel.
+
+Within a custom panel, repeated author IDs, stable strings, numeric keys or canonical collision keys refuse deterministically through `tree::PolicyBuildError`. A refusal preserves the previous complete panel. Legacy `BuildError` is unchanged. The focused public-API cases are in `kumihimo-ui/tests/tree.rs`; WP-KUM-027 records their actual source review, runtime and publication status. The focused owning check and all 15 tree cases passed as x64 executables on Windows ARM64, including seven host-policy regressions. The fixture policy is synthetic; it does not certify any host grammar, model routes or adoption. Actual isolated-candidate and publication outcomes are recorded in WP-KUM-027.
 
 </topic>
 

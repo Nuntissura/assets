@@ -7,11 +7,11 @@ use crate::tree::{Numeric, Role, Tree};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SemanticNode {
-    /// `stable_id` of STU-MDL-103 item 2: "hs-" + author_id with dots as hyphens.
+    /// Default: `stable_id` of STU-MDL-103 item 2. A custom Panel retains the host-resolved string.
     pub id: String,
     pub author_id: String,
-    /// Hashed node id derived from the author_id (STU-MDL-104): FNV-1a 64 here. UNVERIFIED that the shell uses the
-    /// same hash; the host adapter may rehash, the derivation from author_id is what is fixed.
+    /// Default: FNV-1a 64 of author_id. A custom Panel retains the host-resolved key. Compatibility with any host's
+    /// existing default hash remains UNVERIFIED.
     pub node_id: u64,
     pub role: Role,
     pub label: Option<String>,
@@ -73,19 +73,46 @@ pub fn valid_author_id(id: &str) -> bool {
         })
 }
 
-/// Builds the semantic tree of `tree`, keeping at most `max_nodes` nodes.
+/// Host identity rules for [`crate::tree::Panel::update_with_author_ids`]. Empty author IDs remain decorative.
+/// Callbacks must be deterministic for the supplied policy revision and independent of sibling position. A policy
+/// change requires a new revision. The Panel owns the resolved values; projection never borrows or calls the policy.
+pub trait AuthorIdPolicy: Sync {
+    fn valid_author_id(&self, id: &str) -> bool;
+    fn stable_id(&self, id: &str) -> String;
+    fn node_key(&self, id: &str) -> u64;
+    /// Canonical key for the host's additional collision rule. Repeated keys are refused, as are repeated author,
+    /// stable and numeric keys. The already resolved values avoid invoking another mapping callback here.
+    fn collision_key(&self, id: &str, stable_id: &str, node_key: u64) -> String;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ResolvedAuthorId {
+    pub stable_id: String,
+    pub node_key: u64,
+}
+
+/// Builds the semantic tree using the default ID derivation, keeping at most `max_nodes` nodes. For a Panel built
+/// with a host policy, use [`crate::tree::Panel::semantic`] to project its retained host identities.
 pub fn semantic(tree: &Tree, max_nodes: usize) -> Semantic {
+    project(tree, None, max_nodes)
+}
+
+pub(crate) fn semantic_with_author_ids(tree: &Tree, identities: &[Option<ResolvedAuthorId>], max_nodes: usize) -> Semantic {
+    project(tree, Some(identities), max_nodes)
+}
+
+fn project(tree: &Tree, identities: Option<&[Option<ResolvedAuthorId>]>, max_nodes: usize) -> Semantic {
     let mut out = Semantic { roots: Vec::new(), nodes: 0, truncated: false };
     if tree.is_empty() {
         return out;
     }
     let mut roots = Vec::new();
-    collect(tree, crate::tree::NodeId(0), &mut roots, &mut out, max_nodes, 0);
+    collect(tree, identities, crate::tree::NodeId(0), &mut roots, &mut out, max_nodes, 0);
     out.roots = roots;
     out
 }
 
-fn collect(tree: &Tree, id: crate::tree::NodeId, into: &mut Vec<SemanticNode>, st: &mut Semantic, max: usize, depth: usize) {
+fn collect(tree: &Tree, identities: Option<&[Option<ResolvedAuthorId>]>, id: crate::tree::NodeId, into: &mut Vec<SemanticNode>, st: &mut Semantic, max: usize, depth: usize) {
     if depth >= crate::layout::MAX_DEPTH {
         st.truncated = true;
         return;
@@ -93,7 +120,7 @@ fn collect(tree: &Tree, id: crate::tree::NodeId, into: &mut Vec<SemanticNode>, s
     let n = tree.get(id);
     if n.author_id.is_empty() {
         for &c in &n.children {
-            collect(tree, c, into, st, max, depth + 1);
+            collect(tree, identities, c, into, st, max, depth + 1);
         }
         return;
     }
@@ -102,10 +129,17 @@ fn collect(tree: &Tree, id: crate::tree::NodeId, into: &mut Vec<SemanticNode>, s
         return;
     }
     st.nodes += 1;
+    let (stable, key) = match identities {
+        Some(values) => {
+            let value = values[id.0 as usize].as_ref().expect("identified panel node has a resolved identity");
+            (value.stable_id.clone(), value.node_key)
+        }
+        None => (stable_id(&n.author_id), fnv64(&n.author_id)),
+    };
     let mut node = SemanticNode {
-        id: stable_id(&n.author_id),
+        id: stable,
         author_id: n.author_id.clone(),
-        node_id: fnv64(&n.author_id),
+        node_id: key,
         role: n.role,
         label: n.label.clone(),
         value: n.value.clone(),
@@ -118,7 +152,7 @@ fn collect(tree: &Tree, id: crate::tree::NodeId, into: &mut Vec<SemanticNode>, s
         children: Vec::new(),
     };
     for &c in &n.children {
-        collect(tree, c, &mut node.children, st, max, depth + 1);
+        collect(tree, identities, c, &mut node.children, st, max, depth + 1);
     }
     into.push(node);
 }

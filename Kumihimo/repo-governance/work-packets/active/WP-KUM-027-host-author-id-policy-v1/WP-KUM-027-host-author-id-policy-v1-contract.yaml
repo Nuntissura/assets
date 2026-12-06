@@ -1,0 +1,95 @@
+schema_version: kumihimo.wp-contract.v1
+wp_id: WP-KUM-027-host-author-id-policy-v1
+title: Host author-ID policy consumed by retained UI panels
+scope:
+- 'KG-04/RQ-KUM-05 only: additive host grammar, stable-ID, numeric-key and canonical collision-key policy on the
+  published kumihimo-ui Panel build and semantic projection.'
+- Preserve all published defaults, public structs and adapters. No Host changes, new dependency or other Studio
+  lane.
+files:
+- product/kumihimo-ui/src/semantic.rs
+- product/kumihimo-ui/src/tree.rs
+- product/kumihimo-ui/tests/tree.rs
+- product/kumihimo-ui/src/lib.rs
+- product/INTERNAL-MANUAL.md
+- repo-governance/work-packets/active/WP-KUM-027-host-author-id-policy-v1/
+- repo-governance/sessions/current.yaml
+- repo-governance/taskboard/taskboard.yaml
+- repo-governance/registry/work-packets.yaml
+- repo-governance/registry/ids.yaml
+dependencies:
+- kind: published_owning_ui
+  revision: cfc49bed45b723a2dee9e7546489bb85269fa2b6
+  product_tree: 863745aa0d68be47989b069a7dc2fc4e1bbc11ad
+- kind: actual_operator_request
+  reference: WP012-ASSET-REQUEST-20261126 items[id=RQ-KUM-05], renewed by actual Host coordinator after two-lane
+    closure
+- kind: dependency_readiness
+  reviewer: dependency_authority
+  status: fit
+  observation: Published UI has no dependencies; this extension needs no other Studio release. Preserve public struct
+    literals and exhaustive BuildError matches.
+spec_refs:
+- TOPIC-KUM-BOUNDARIES
+- RQ-KUM-05
+- KG-04
+requirements:
+- '[KUM-ID-001] Add AuthorIdPolicy and Panel::update_with_author_ids using explicit host policy_revision; private
+  builder resolves grammar/stable string/u64 node key/canonical collision key once per identified node.'
+- '[KUM-ID-002] Reject duplicate author, stable, numeric or host collision keys deterministically on the custom
+  path. Preserve legacy BuildError variants; use a separate custom-policy error.'
+- '[KUM-ID-003] Retain owned resolved identities in private Panel state. Panel::semantic projects those values without
+  invoking host callbacks again.'
+- '[KUM-ID-004] Distinguish Legacy from Custom(policy_revision) in the private retained key, including revision
+  zero. Failed builds preserve prior complete tree, display list, identities, key and build count.'
+- '[KUM-ID-005] Preserve Tree/Node public literals and signatures/default behavior of Builder::new/finish, Panel::update
+  and existing free semantic projection. Document that the free function uses default IDs.'
+- '[KUM-ID-006] Policy changes require the host to change policy_revision; policy callbacks must be deterministic
+  for that revision. Identity must not derive from sibling position.'
+- '[KUM-ID-007] Keep host grammar/constants/model-route mapping and cross-panel or accessibility-frame coordination
+  host-owned; synthetic proof does not claim Host adoption.'
+acceptance:
+- A001 Independent changed-source review clears the Panel/build/projection/cache port and compatibility.
+- A002 Existing tree test target proves synthetic host ID acceptance, each collision refusal, retained projection
+  without callbacks, policy revision/mode invalidation, reorder/decorative stability, failed-build preservation
+  and legacy defaults.
+- A003 Owning compile check and existing focused tree target pass in admitted resource window, then again in the
+  official isolated publication candidate. No GPU proof is required unless drawing behavior changes.
+- A004 Scoped catalog/manual/status publication and independent fresh published revision/tree/API reread succeed;
+  no unrelated asset paths change.
+proof:
+- Source-only while Host owns compiler; request exact focused target before any Cargo.
+- cargo check --manifest-path product/Cargo.toml -p kumihimo-ui --all-targets --locked --offline --target x86_64-pc-windows-msvc
+  -j 1
+- cargo test --manifest-path product/Cargo.toml -p kumihimo-ui --test tree --locked --offline --target x86_64-pc-windows-msvc
+  -j 1 -- --test-threads=1
+- Preserve earlier GPU/visual/default-adapter evidence when their asserted drawing inputs are unchanged; no broad
+  suite or additional runtime controller.
+research:
+  sources:
+  - url: https://docs.rs/egui/latest/src/egui/id.rs.html
+    observed: Explicit persistent identity carries widget interaction across frames; positional identity is insufficient
+      after reordering.
+  - url: https://docs.rs/egui/latest/src/egui/ui.rs.html
+    observed: Persistent IDs use stable scopes; next-auto IDs change when earlier widgets appear/disappear.
+  - url: https://github.com/emilk/egui/issues/8917
+    observed: Actual reported delayed accessibility Confirm action can reach Cancel after automatic IDs shift.
+  - url: https://docs.rs/accesskit/latest/src/accesskit/lib.rs.html
+    observed: NodeId is u64 and stable/unique within each tree.
+  - url: https://docs.rs/xilem_core/latest/xilem_core/
+    observed: Retained view identity and view paths route messages; no dependency is needed to reuse the identity
+      principle.
+  reuse: Existing Builder validation, Panel retained key, semantic traversal and tree tests.
+  rejected:
+  - Adding fields to public Tree/Node or variants to BuildError breaks existing source callers.
+  - Applying policy only at validation and recomputing defaults at projection loses the actual host mapping.
+  - Pairwise arbitrary collision predicates add quadratic work; use a host-supplied canonical collision key with
+    deterministic duplicate refusal.
+  selected: Borrow policy only while building; retain owned per-node identity in private Panel sidecar; additive
+    semantic method and explicit policy revision.
+  risks_and_controls:
+  - 'Stale cached policy: mode/revision enters FrameKey and is tested.'
+  - 'Changed or stateful callback during projection: never call it again after successful build.'
+  - 'Collision or partial failure: reject deterministically before committing the new panel; test previous panel
+    preservation.'
+  - 'Published default regressions: preserve legacy path and existing focused tree assertions.'

@@ -4,6 +4,7 @@
 use crate::display::{DisplayList, IconId, ImageId};
 use crate::geom::{Point, Rect, Scale};
 use crate::layout::{LayoutPort, StackLayout};
+use crate::semantic::{AuthorIdPolicy, ResolvedAuthorId, Semantic};
 use crate::text::Text;
 use crate::tokens::{ColorToken, StyleKind, TextToken, Theme};
 
@@ -242,6 +243,17 @@ pub enum BuildError {
     TooManyNodes,
 }
 
+/// Refusal from the additive host-policy Panel path. Legacy [`BuildError`] remains unchanged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PolicyBuildError {
+    /// Structural/duplicate-ID errors and grammar validation under the selected policy.
+    Build(BuildError),
+    DuplicateNodeKey(String),
+    DuplicateCollisionKey(String),
+    /// The view replaced the selected builder, or its owned identity coverage is incomplete.
+    InvalidBuildContext,
+}
+
 /// Most nodes one panel tree holds.
 pub const MAX_NODES: usize = 65_536;
 
@@ -309,6 +321,11 @@ impl Tree {
     }
 }
 
+// Non-zero-sized and local to one custom update; a policy object can be shared across different builds.
+struct BuildContext {
+    _marker: u8,
+}
+
 /// Builds one tree. Authoring reads like immediate mode: `begin`/`end` containers, `leaf` for leaves.
 pub struct Builder<'a> {
     tree: Tree,
@@ -317,27 +334,67 @@ pub struct Builder<'a> {
     error: Option<BuildError>,
     ids: std::collections::HashSet<String>,
     stable_ids: std::collections::HashSet<String>,
+    policy: Option<&'a dyn AuthorIdPolicy>,
+    identities: Vec<Option<ResolvedAuthorId>>,
+    node_keys: std::collections::HashSet<u64>,
+    collision_keys: std::collections::HashSet<String>,
+    policy_error: Option<PolicyBuildError>,
+    context: Option<&'a BuildContext>,
 }
 impl<'a> Builder<'a> {
     pub fn new(root: Node, ui: &'a Interaction) -> Self {
-        let mut b = Self { tree: Tree::default(), stack: Vec::new(), ui, error: None, ids: Default::default(), stable_ids: Default::default() };
+        Self::new_inner(root, ui, None, None)
+    }
+    fn new_inner(root: Node, ui: &'a Interaction, policy: Option<&'a dyn AuthorIdPolicy>, context: Option<&'a BuildContext>) -> Self {
+        let mut b = Self {
+            tree: Tree::default(), stack: Vec::new(), ui, error: None, ids: Default::default(), stable_ids: Default::default(),
+            policy, identities: Vec::new(), node_keys: Default::default(), collision_keys: Default::default(), policy_error: None, context,
+        };
         let id = b.add(root);
         b.stack.push(id);
         b
+    }
+    fn reject_policy(&mut self, author_id: &str, error: PolicyBuildError) {
+        if self.error.is_none() {
+            // Even a custom builder moved out of a view cannot finish an ambiguous plain Tree successfully.
+            self.error = Some(BuildError::DuplicateStableId(author_id.into()));
+            self.policy_error = Some(error);
+        }
     }
     fn add(&mut self, mut node: Node) -> NodeId {
         if self.tree.nodes.len() >= MAX_NODES {
             self.error.get_or_insert(BuildError::TooManyNodes);
             return NodeId(0);
         }
+        let mut identity = None;
         if !node.author_id.is_empty() {
-            if !crate::semantic::valid_author_id(&node.author_id) {
-                self.error.get_or_insert(BuildError::InvalidId(node.author_id.clone()));
-            }
-            if !self.ids.insert(node.author_id.clone()) {
-                self.error.get_or_insert(BuildError::DuplicateId(node.author_id.clone()));
-            } else if !self.stable_ids.insert(crate::semantic::stable_id(&node.author_id)) {
-                self.error.get_or_insert(BuildError::DuplicateStableId(node.author_id.clone()));
+            if let Some(policy) = self.policy {
+                if !policy.valid_author_id(&node.author_id) {
+                    self.error.get_or_insert(BuildError::InvalidId(node.author_id.clone()));
+                } else {
+                    let stable_id = policy.stable_id(&node.author_id);
+                    let node_key = policy.node_key(&node.author_id);
+                    let collision_key = policy.collision_key(&node.author_id, &stable_id, node_key);
+                    if !self.ids.insert(node.author_id.clone()) {
+                        self.error.get_or_insert(BuildError::DuplicateId(node.author_id.clone()));
+                    } else if !self.stable_ids.insert(stable_id.clone()) {
+                        self.error.get_or_insert(BuildError::DuplicateStableId(node.author_id.clone()));
+                    } else if !self.node_keys.insert(node_key) {
+                        self.reject_policy(&node.author_id, PolicyBuildError::DuplicateNodeKey(node.author_id.clone()));
+                    } else if !self.collision_keys.insert(collision_key) {
+                        self.reject_policy(&node.author_id, PolicyBuildError::DuplicateCollisionKey(node.author_id.clone()));
+                    }
+                    identity = Some(ResolvedAuthorId { stable_id, node_key });
+                }
+            } else {
+                if !crate::semantic::valid_author_id(&node.author_id) {
+                    self.error.get_or_insert(BuildError::InvalidId(node.author_id.clone()));
+                }
+                if !self.ids.insert(node.author_id.clone()) {
+                    self.error.get_or_insert(BuildError::DuplicateId(node.author_id.clone()));
+                } else if !self.stable_ids.insert(crate::semantic::stable_id(&node.author_id)) {
+                    self.error.get_or_insert(BuildError::DuplicateStableId(node.author_id.clone()));
+                }
             }
             node.flags.hovered = self.ui.hovered.as_deref() == Some(node.author_id.as_str());
             node.flags.pressed = self.ui.pressed.as_deref() == Some(node.author_id.as_str());
@@ -350,6 +407,9 @@ impl<'a> Builder<'a> {
             self.tree.get_mut(p).children.push(id);
         }
         self.tree.nodes.push(node);
+        if self.policy.is_some() {
+            self.identities.push(identity);
+        }
         id
     }
     /// Opens a container; children go into it until [`Builder::end`].
@@ -379,6 +439,26 @@ impl<'a> Builder<'a> {
             return Err(BuildError::Unbalanced);
         }
         Ok(self.tree)
+    }
+    fn finish_with_author_ids(self, context: &BuildContext) -> Result<(Tree, Vec<Option<ResolvedAuthorId>>), PolicyBuildError> {
+        if self.policy.is_none() || !self.context.is_some_and(|actual| std::ptr::eq(actual, context)) {
+            return Err(PolicyBuildError::InvalidBuildContext);
+        }
+        if let Some(e) = self.policy_error {
+            return Err(e);
+        }
+        if let Some(e) = self.error {
+            return Err(PolicyBuildError::Build(e));
+        }
+        if self.stack.len() != 1 {
+            return Err(PolicyBuildError::Build(BuildError::Unbalanced));
+        }
+        if self.identities.len() != self.tree.nodes.len()
+            || !self.tree.nodes.iter().zip(&self.identities).all(|(node, identity)| identity.is_some() == !node.author_id.is_empty())
+        {
+            return Err(PolicyBuildError::InvalidBuildContext);
+        }
+        Ok((self.tree, self.identities))
     }
 }
 
@@ -450,9 +530,16 @@ impl Interaction {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IdMode {
+    Legacy,
+    Custom(u64),
+}
+
 /// Everything a panel's look depends on besides its view state.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct FrameKey {
+    id_mode: IdMode,
     state_rev: u64,
     /// This panel's slice of the interaction state (F7): hover, press and focus only when the id is in this tree.
     ui_slice: u64,
@@ -470,6 +557,7 @@ pub struct Panel {
     tree: Tree,
     list: DisplayList,
     builds: u64,
+    identities: Option<Vec<Option<ResolvedAuthorId>>>,
 }
 impl Panel {
     pub fn tree(&self) -> &Tree {
@@ -477,6 +565,13 @@ impl Panel {
     }
     pub fn display_list(&self) -> &DisplayList {
         &self.list
+    }
+    /// Projects this panel's retained identities, including any host policy used at its last successful build.
+    pub fn semantic(&self, max_nodes: usize) -> Semantic {
+        match &self.identities {
+            Some(values) => crate::semantic::semantic_with_author_ids(&self.tree, values, max_nodes),
+            None => crate::semantic::semantic(&self.tree, max_nodes),
+        }
     }
     /// How many times this panel has been rebuilt.
     pub fn builds(&self) -> u64 {
@@ -518,6 +613,7 @@ impl Panel {
         view: impl FnOnce(&mut Builder<'_>),
     ) -> Result<bool, BuildError> {
         let mut key = FrameKey {
+            id_mode: IdMode::Legacy,
             state_rev,
             ui_slice: Self::ui_slice(&self.tree, ui),
             text_epoch: text.epoch(),
@@ -539,6 +635,56 @@ impl Panel {
         // Keyed on the slice of the tree just built, so the next idle frame compares like with like.
         key.ui_slice = Self::ui_slice(&tree, ui);
         self.tree = tree;
+        self.identities = None;
+        self.key = Some(key);
+        self.builds = self.builds.saturating_add(1);
+        Ok(true)
+    }
+
+    /// Rebuilds with host identity rules. Change `policy_revision` whenever any rule or mapping changes; callbacks
+    /// must be deterministic within that revision and independent of sibling order. The policy is borrowed only
+    /// during the build. Use [`Panel::semantic`] afterwards, not the default-only free projection of its plain Tree.
+    /// A refusal leaves the previous complete panel and cache key unchanged.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_with_author_ids(
+        &mut self,
+        state_rev: u64,
+        ui: &Interaction,
+        viewport: Rect,
+        scale: Scale,
+        theme: Theme,
+        text: &mut Text,
+        policy: &dyn AuthorIdPolicy,
+        policy_revision: u64,
+        view: impl FnOnce(&mut Builder<'_>),
+    ) -> Result<bool, PolicyBuildError> {
+        let mut key = FrameKey {
+            id_mode: IdMode::Custom(policy_revision),
+            state_rev,
+            ui_slice: Self::ui_slice(&self.tree, ui),
+            text_epoch: text.epoch(),
+            viewport: [viewport.x0.to_bits(), viewport.y0.to_bits(), viewport.x1.to_bits(), viewport.y1.to_bits()],
+            scale: scale.get().to_bits(),
+            theme,
+        };
+        if self.key == Some(key) {
+            return Ok(false);
+        }
+        let context = BuildContext { _marker: 0 };
+        let mut b = Builder::new_inner(
+            Node::new("", Role::Group).layout(LayoutSpec { axis: Axis::Column, w: Size::Fill, h: Size::Fill, cross: Align::Start, ..LayoutSpec::default() }),
+            ui,
+            Some(policy),
+            Some(&context),
+        );
+        view(&mut b);
+        let (mut tree, identities) = b.finish_with_author_ids(&context)?;
+        StackLayout.layout(&mut tree, NodeId(0), viewport, text);
+        let list = crate::emit::emit(&tree, ui, theme, text);
+        key.ui_slice = Self::ui_slice(&tree, ui);
+        self.tree = tree;
+        self.list = list;
+        self.identities = Some(identities);
         self.key = Some(key);
         self.builds = self.builds.saturating_add(1);
         Ok(true)

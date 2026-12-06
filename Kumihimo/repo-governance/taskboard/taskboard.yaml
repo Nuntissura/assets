@@ -5,7 +5,7 @@ source: WP contracts and state
 counts:
   done: 19
   blocked: 3
-  active: 4
+  active: 5
 work_packets:
 - wp_id: WP-KUM-001-init-v1
   title: Initialize Kumihimo minimal workflow
@@ -215,3 +215,13 @@ work_packets:
     Continue queued KG03/04/05 asset capabilities as separate bounded units using the now-published UI/text consumers;
     coordinate new compiler/GPU use first.
   blockers: []
+- wp_id: WP-KUM-027-host-author-id-policy-v1
+  title: Host author-ID policy consumed by retained UI panels
+  phase: active
+  contract_ref: repo-governance/work-packets/active/WP-KUM-027-host-author-id-policy-v1/WP-KUM-027-host-author-id-policy-v1-contract.yaml
+  state_ref: repo-governance/work-packets/active/WP-KUM-027-host-author-id-policy-v1/WP-KUM-027-host-author-id-policy-v1-state.yaml
+  next_action: Run only same owning UI compile/tree checks in official scoped publication candidate, qualify/read
+    back publication, then natural compiler retirement and resource release.
+  blockers:
+  - Official isolated candidate proof/publication/readback remain.
+  - Original owned VCTIP27656 remains live; Root retains physical compiler window until natural retirement.

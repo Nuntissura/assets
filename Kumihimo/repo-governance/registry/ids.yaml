@@ -44,6 +44,7 @@ ids:
 - WP-KUM-024-decorative-transition-v1
 - WP-KUM-025-live-divider-projection-v1
 - WP-KUM-026-studio-ui-and-vulkan-pass-validation-v1
+- WP-KUM-027-host-author-id-policy-v1
 - SESSION-KUM-2026-10-11-v1
 - ROLE-KUM-DEPENDENCIES
 - ROLE-KUM-DIAGNOSTICS

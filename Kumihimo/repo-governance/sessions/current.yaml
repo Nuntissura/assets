@@ -7,7 +7,7 @@ git:
   branch: codex/handpick
   remote: origin
   initial_revision: 822ea9af3816a76720f153a62bf82692555ae47c
-active_wp: WP-KUM-026-studio-ui-and-vulkan-pass-validation-v1
+active_wp: WP-KUM-027-host-author-id-policy-v1
 operator_scope:
   implementation_resumed: true
   scope_expansion_authorized_this_session: true
@@ -33,6 +33,8 @@ operator_scope:
     optional and Handshake not required
   - Operator requests commit, merge and push prepared WP018/WP020 source before launching the file-drop sample for
     manual inspection; no mouse or keyboard automation
+  - Actual Host coordinator renewed KG03/04/05 after independently verified two-lane publication; source-only KG04
+    is next, other Studio lanes paused and compiler coordination remains required.
 roles:
   dependencies:
     role_id: ROLE-KUM-DEPENDENCIES
@@ -125,7 +127,9 @@ roles:
     role_id: ROLE-KUM-DEPENDENCIES-RESUME
     agent_path: /root/dependencies
     status: wp019_source_ready_other_packets_inspecting
-    assignment: WP018ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ021 source/runtime readiness
+    assignment: "WP018\xC3\u0192\xC6\u2019\xC3\u201A\xC2\xA2\xC3\u0192\xC2\xA2\xC3\xA2\xE2\u201A\xAC\xC5\xA1\xC3\
+      \u201A\xC2\xAC\xC3\u0192\xC2\xA2\xC3\xA2\xE2\u20AC\u0161\xC2\xAC\xC3\u2026\xE2\u20AC\u0153021 source/runtime\
+      \ readiness"
   resume_evaluation:
     role_id: ROLE-KUM-EVALUATION-RESUME
     agent_path: /root/evaluation

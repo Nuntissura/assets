@@ -119,6 +119,7 @@ assets:
   - renderer-independent UI tree, display list and CPU painter
   - host-injected Vulkan UI command recording (validated asset-local; host adoption separate)
   - optional one-line Studio TextPort adapter
+  - host author-ID policy consumed by retained UI panels and semantic projection
   manual: Kumihimo/README.md
   packages:
   - name: hsk-studio-ui-text
