@@ -1,7 +1,7 @@
 schema_version: kumihimo.wp-state.v1
 wp_id: WP-KUM-027-host-author-id-policy-v1
-generation: 5
-phase: active
+generation: 6
+phase: done
 owner: 01a17374-1d96-7e02-9aea-77b0f62f20dc
 changed_files:
 - product/kumihimo-ui/src/semantic.rs
@@ -55,8 +55,26 @@ proof:
   independent_qualification: 'PASS proof_adapter: exact15unique source/output cases and43actualinputpins reconciled'
   admission_sha256: 67a5ffe148642247916de704e21c66edac129a1749b659adeee321c8ab1f903d
   tree_stdout_sha256: 08cb9d323df12544a1f494bc70404cb0c2cf130bdd0e6a83ebd82550b71cf57f
-blockers:
-- Official isolated candidate proof/publication/readback remain.
-- Original owned VCTIP27656 remains live; Root retains physical compiler window until natural retirement.
-next_action: Run only same owning UI compile/tree checks in official scoped publication candidate, qualify/read
-  back publication, then natural compiler retirement and resource release.
+- kind: official_isolated_candidate_publication
+  status: independently_verified
+  revision: 95daa7d352ec9ceebe31513f351bff0132712953
+  tree: b2fbee9553eaebe6bf11db66204b745624b02767
+  owning_checks: 3
+  helper_pid: 36616
+  helper_exit: 0
+  original_helper_handle_closed: true
+  preservation_errors: []
+  published_paths: 13
+  outside_tree_entries_preserved: 3419
+  independent_origin_reader: dependency_authority
+  candidate_cpu_evidence: Official helper numeric success establishes selected check/tree/sync success. Successful
+    child outputs are not retained by that helper; no invented new case-row capture.
+  scope: Asset policy API only; real host grammar/model routes/adoption remain host-owned.
+blockers: []
+next_action: Owning Host may adopt the independently verified policy API. Root separately retains the physical compiler
+  window until the observed VCTIP has naturally retired and an actual resource handback is issued; this completed
+  API packet does not release that window. Then continue queued source work in order.
+remaining_external_acceptance:
+- Host must provide its own policy/constants/route mapping and coordinate one UI crate identity when adopting the
+  pin.
+- KG03/05 are separate queued asset units; other Studio lanes remain paused.

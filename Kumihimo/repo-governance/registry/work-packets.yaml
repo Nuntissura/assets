@@ -211,11 +211,10 @@ work_packets:
   blockers: []
 - wp_id: WP-KUM-027-host-author-id-policy-v1
   title: Host author-ID policy consumed by retained UI panels
-  phase: active
+  phase: done
   contract_ref: repo-governance/work-packets/active/WP-KUM-027-host-author-id-policy-v1/WP-KUM-027-host-author-id-policy-v1-contract.yaml
   state_ref: repo-governance/work-packets/active/WP-KUM-027-host-author-id-policy-v1/WP-KUM-027-host-author-id-policy-v1-state.yaml
-  next_action: Run only same owning UI compile/tree checks in official scoped publication candidate, qualify/read
-    back publication, then natural compiler retirement and resource release.
-  blockers:
-  - Official isolated candidate proof/publication/readback remain.
-  - Original owned VCTIP27656 remains live; Root retains physical compiler window until natural retirement.
+  next_action: Owning Host may adopt the independently verified policy API. Root separately retains the physical
+    compiler window until the observed VCTIP has naturally retired and an actual resource handback is issued; this
+    completed API packet does not release that window. Then continue queued source work in order.
+  blockers: []
