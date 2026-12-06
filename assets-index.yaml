@@ -116,8 +116,22 @@ assets:
   - render bridge
   - external apps
   - Vulkan backend selection
+  - renderer-independent UI tree, display list and CPU painter
+  - host-injected Vulkan UI command recording (validated asset-local; host adoption separate)
+  - optional one-line Studio TextPort adapter
   manual: Kumihimo/README.md
   packages:
+  - name: hsk-studio-ui-text
+    manifest: Kumihimo/product/hsk-studio-ui-text/Cargo.toml
+    version: 0.1.0
+    api: Kumihimo/product/hsk-studio-ui-text/src/lib.rs
+    role: text-adapter
+    depends_on:
+    - hsk-studio-accord
+    - hsk-studio-interop-raster
+    - hsk-studio-prism
+    - hsk-studio-type
+    - kumihimo-ui
   - name: kumihimo-content
     manifest: Kumihimo/product/kumihimo-content/Cargo.toml
     version: 0.2.0
@@ -173,6 +187,25 @@ assets:
     - kumihimo-content
     - kumihimo-core
     - kumihimo-layout-json
+  - name: kumihimo-ui
+    manifest: Kumihimo/product/kumihimo-ui/Cargo.toml
+    version: 0.1.0
+    api: Kumihimo/product/kumihimo-ui/src/lib.rs
+    role: package
+    depends_on: []
+  - name: kumihimo-vulkan
+    manifest: Kumihimo/product/kumihimo-vulkan/Cargo.toml
+    version: 0.1.0
+    api: Kumihimo/product/kumihimo-vulkan/src/lib.rs
+    role: renderer-adapter
+    depends_on:
+    - kumihimo-ui
+  - name: spv-build
+    manifest: Kumihimo/product/kumihimo-vulkan/spv-build/Cargo.toml
+    version: 0.1.0
+    api: Kumihimo/product/kumihimo-vulkan/spv-build/Cargo.toml
+    role: build-tool
+    depends_on: []
   source_url: https://github.com/Nuntissura/assets/tree/codex/handpick/Kumihimo
   governance:
     mode: existing

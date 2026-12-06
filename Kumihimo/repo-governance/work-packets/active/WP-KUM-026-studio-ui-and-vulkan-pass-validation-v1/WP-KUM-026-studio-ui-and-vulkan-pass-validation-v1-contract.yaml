@@ -1,0 +1,72 @@
+schema_version: kumihimo.wp-contract.v1
+wp_id: WP-KUM-026-studio-ui-and-vulkan-pass-validation-v1
+title: Validate and canonically publish the two released UI lanes
+scope:
+- Independently validate SMB-UI-TREE-1 and SMB-VK-UI-PASS-1, repair affecting defects within those lanes and publish
+  the accepted reusable components under Kumihimo.
+- Preserve all existing adapters, ordinary defaults and exact frozen lineage. Other Studio lanes remain paused.
+- Bind the injected pass to the actual Host owned UNORM image and existing recording command buffer; Host retains
+  device, allocation, queue, submit, present and settlement authority.
+files:
+- product/kumihimo-ui/
+- product/hsk-studio-ui-text/
+- product/kumihimo-vulkan/
+- product/Cargo.toml
+- product/Cargo.lock
+- product/INTERNAL-MANUAL.md
+- repo-governance/work-packets/active/WP-KUM-026-studio-ui-and-vulkan-pass-validation-v1/
+- repo-governance/taskboard/taskboard.yaml
+- repo-governance/registry/work-packets.yaml
+- repo-governance/sessions/current.yaml
+dependencies:
+- kind: published_operator_release
+  revision: 89c648aef072071b70b110bcc2a73908da3ca474
+  reference: WP012 packet.json#/operator_mt212_cache_and_kumihimo_two_lane_release_20261205
+- kind: frozen_ui_lane
+  revision: 12133fdfcf9ce0627d2c5915b3b0157b4a4f8452
+  base: 95ee277458b18fc333ba3fb8bc6231291ec10172
+- kind: frozen_vulkan_ui_lane
+  revision: 88b5500c90b212e2c13702b3732816f19a6b42c3
+  base: cede59587eed0189edce18ed93f60486bc6af520
+- kind: published_host_contract
+  revision: 8849075e139549654f1c15780a5f4ecda0376ded
+  reference: handshake_shell_gate; MT203 OwnerImage, Recording::command_buffer/read_back, client submission; compare_texels
+spec_refs:
+- TOPIC-KUM-RENDER
+- TOPIC-KUM-BOUNDARIES
+- DEC-KUM-DIRECT-VULKAN-RENDERER-v1
+requirements:
+- Keep toolkit-free UI core independent of Studio and preserve the original token source, stable-ID collision policy,
+  all primitive semantics and existing public adapter APIs.
+- Repair release-time disabled activation, pane-edge focus-ring insetting/invisible focus, and observable typed
+  shaping refusals without silently accepting missing text.
+- Repair image resource re-read consistency, actual instance limits and GPU staging lifetime on refused/uncertain
+  completion.
+- Provide a host-injected command-recording path into the authorized image without creating an instance/device/swapchain
+  or submitting/waiting inside that path. Bind resource lifetime to actual completion/abort.
+- Use one DisplayList through both painters with R8G8B8A8_UNORM semantics; Host readback comparator tolerance is
+  at most one channel value.
+- Record exact text, author-ID, theme and motion dependencies and limitations. Do not equate asset-local proof with
+  Host adoption or production device authorization.
+acceptance:
+- A001 Independent source findings for each frozen lane and its corrected successor are closed, with explicit residual
+  scope.
+- A002 Focused CPU regressions cover disabled transitions, clipping/focus, typed text refusal, hostile resources,
+  caps and rollback/lifetime boundaries.
+- A003 Actual authorized Vulkan proof uses the same display list and target image, checked readback, resource settlement
+  and quiet original-family retirement.
+- A004 Normal isolated candidate checks, independent published revision/tree/package readback and catalog parity
+  succeed within declared scope.
+- A005 Host adoption evidence is independently supplied by the owning Host team; otherwise its exact remaining gate
+  stays open.
+proof:
+- Source/diff/contract review proceeds while MT212 owns physical Cargo resources.
+- Run only affected checks after the actual same-disk compiler handoff, one build at once with existing compatible
+  targets. No new GPU run before actual GPU admission.
+- Preserve old lane logs and captures as historical evidence only until exact source/dependency/config closure is
+  reconciled.
+source_lineage:
+  ui_contract_sha256: a7496a24e5d4e95684fb8053b4ae7e9fef935b1153f0856d396d20c1fc5a39d2
+  vk_contract_sha256: bb1b8a8cbb0552c9a9ae17ee205fcaf02c2c200dd52f0230ffb078943c7a5fb6
+  ui_later_dependency_excluded: SMB-GUI-FRAME-1 changes between 12133fdf and 88b5500c are not imported as a release
+    of that lane.

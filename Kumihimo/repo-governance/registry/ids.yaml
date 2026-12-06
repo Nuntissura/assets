@@ -43,6 +43,7 @@ ids:
 - WP-KUM-023-direct-vulkan-renderer-v1
 - WP-KUM-024-decorative-transition-v1
 - WP-KUM-025-live-divider-projection-v1
+- WP-KUM-026-studio-ui-and-vulkan-pass-validation-v1
 - SESSION-KUM-2026-10-11-v1
 - ROLE-KUM-DEPENDENCIES
 - ROLE-KUM-DIAGNOSTICS

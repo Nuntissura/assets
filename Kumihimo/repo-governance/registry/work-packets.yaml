@@ -200,3 +200,14 @@ work_packets:
   next_action: Independently reread canonical asset publication before separate Handshake pin adoption and MT212
     host proof.
   blockers: []
+- wp_id: WP-KUM-026-studio-ui-and-vulkan-pass-validation-v1
+  title: Validate and canonically publish the two released UI lanes
+  phase: active
+  contract_ref: repo-governance/work-packets/active/WP-KUM-026-studio-ui-and-vulkan-pass-validation-v1/WP-KUM-026-studio-ui-and-vulkan-pass-validation-v1-contract.yaml
+  state_ref: repo-governance/work-packets/active/WP-KUM-026-studio-ui-and-vulkan-pass-validation-v1/WP-KUM-026-studio-ui-and-vulkan-pass-validation-v1-state.yaml
+  next_action: Finish exact candidate config/absence binding, then run only the affected owning checks and two existing
+    GPU operations inside the official helper candidate after actual resource handback. Preserve prior standalone76+1+5
+    evidence.
+  blockers:
+  - Official isolated candidate checks, guarded publication and independent origin reread remain unperformed.
+  - Host temporarily owns the brief two offline metadata resolutions; no asset Cargo during that gap.

@@ -1,0 +1,143 @@
+schema_version: kumihimo.wp-state.v1
+wp_id: WP-KUM-026-studio-ui-and-vulkan-pass-validation-v1
+generation: 9
+phase: active
+owner: 01a17374-1d96-7e02-9aea-77b0f62f20dc
+changed_files:
+- product/kumihimo-ui/Cargo.toml
+- product/kumihimo-ui/design/design-system.json
+- product/kumihimo-ui/src/checks.rs
+- product/kumihimo-ui/src/display.rs
+- product/kumihimo-ui/src/emit.rs
+- product/kumihimo-ui/src/gallery.rs
+- product/kumihimo-ui/src/geom.rs
+- product/kumihimo-ui/src/hit.rs
+- product/kumihimo-ui/src/layout.rs
+- product/kumihimo-ui/src/lib.rs
+- product/kumihimo-ui/src/paint.rs
+- product/kumihimo-ui/src/semantic.rs
+- product/kumihimo-ui/src/text.rs
+- product/kumihimo-ui/src/tokens.rs
+- product/kumihimo-ui/src/tree.rs
+- product/kumihimo-ui/src/widgets.rs
+- product/kumihimo-ui/tests/descriptor.rs
+- product/kumihimo-ui/tests/layout.rs
+- product/kumihimo-ui/tests/paint.rs
+- product/kumihimo-ui/tests/tokens.rs
+- product/kumihimo-ui/tests/tree.rs
+- product/kumihimo-ui/tests/refusals_and_focus.rs
+- product/kumihimo-ui/tools/gen_tokens.py
+- product/hsk-studio-ui-text/
+- product/Cargo.toml
+- repo-governance/registry/ids.yaml
+- product/kumihimo-vulkan/
+proof:
+- kind: independent_source_review
+  lane: SMB-UI-TREE-1
+  reviewer: dependency_authority
+  status: fix_required
+  findings:
+  - disabled_on_release
+  - focus_ring_pane_inset
+  - shaping_refusal_visibility
+- kind: independent_source_review
+  lane: SMB-VK-UI-PASS-1
+  reviewer: proof_adapter
+  status: fix_required
+  findings:
+  - image_provider_consistency
+  - injected_recording_boundary
+  - small_instance_cap
+  - staging_lifetime_after_timeout
+- kind: affected_ui_source_review
+  reviewer: dependency_authority
+  status: clear
+  observation: Three UI corrections and seven new regression declarations inspected; all runtime UNRUN.
+- kind: injected_pass_design_selection
+  source: proof_adapter caller-first comparison against frozen Host8849075 and VK88b5500c
+  selected: Host-owned resource/pass-object bindings and immutable CPU frame plan; asset record-only Vulkan command
+    emission. Existing RGBA8 atlas route with expanded-byte costs.
+  not_selected: Asset-owned bundles with generic settlement callback and new allocation/provenance interface.
+  host_owned_remaining: Shell gate retirement bundle owns actual claim+DeviceLease+pass objects+Owner resources
+    before submit, retains on abort/timeout, releases only after may_release.
+- kind: affected_vulkan_safety_source_review
+  reviewer: proof_adapter
+  status: clear
+  observation: Owned image snapshots, drawn-image quota, separate 4096 lookup bound, instance caps and pending staging
+    retention inspected. Ten new regression declarations remain UNRUN. The injected recording path remains in development.
+- kind: isolated_shader_proof_port_review
+  reviewer: dependency_authority
+  status: clear
+  observation: Exact frozen shader-tool lock is independently pinned instead of requiring its records in the unrelated
+    product lock. Shader sources and binaries are unchanged; runtime remains UNRUN.
+- kind: immutable_frame_preparation_source_review
+  reviewer: proof_adapter
+  status: clear
+  observation: Complete separate per-pass RGBA8 snapshots, aligned immutable uploads and instances, descriptors,
+    validation and fallible materialization inspected. Cap comments corrected to logical/requested payload and element
+    metadata, excluding allocator slack and prior recording. Seven new regression declarations remain UNRUN.
+- kind: borrowed_recording_source_review
+  reviewer: proof_adapter
+  status: clear
+  observation: Plain unsafe host bindings, whole-frame validation, one-shot command-only recording, explicit same-generation
+    retirement, constructor cleanup and shared legacy pipeline inspected. Seven regression declarations remain UNRUN.
+- kind: canonical_metadata_manual_review
+  reviewer: dependency_authority
+  status: clear
+  observation: Descriptor, manual, four package records and original font notices agree with the source and preserve
+    the separate runtime and Host acceptance boundaries. Catalog refresh passed; no publication is claimed.
+- kind: offscreen_borrowed_fixture_source_review
+  reviewer: proof_adapter
+  status: clear
+  observation: Same-display-list eleven-class parity fixture, forced atlas resets, public refusal/retirement paths,
+    original-owner cleanup and panic/negative evidence finalization inspected. The explicit opt-in GPU body remains
+    UNRUN.
+- kind: detached_gpu_proof_binding_source_review
+  reviewer: proof_adapter
+  status: clear
+  source_binding_sha256: a2c6548051768a40d949780a713dc2a9cd27358f01fab8df907d7ac02c2b5289
+  supervisor_sha256: fc1da44571551dfed60f1de0a01596122037f2ba99f017f04ffcf0cb9cbcc3b0
+  observation: Owning command/cwd/artifact/result port inspected; twenty native scopes unchanged. No supervisor,
+    validator, Cargo or GPU operation executed. Real admission and candidate references remain unbound.
+- kind: independent_closed_runtime_qualification
+  reviewer: proof_adapter
+  status: scoped_pass
+  handoff_sha256: 34c00fe62e2dc0fd641fea3725ea5a889964a1bede228f9545aaded5105d14f7
+  cpu_distinct_passes: 76
+  borrowed_gpu_executed_passes: 1
+  execution: x64 PE on Windows ARM64; Rust 1.97.1; Qualcomm Adreno X2-85
+  observed_pixels: 200x150 RGBA8; seven atlas passes; CPU/GPU maximum channel difference zero
+  gpu_job: total 2, active 0, terminated 0; original numeric return zero; 96 checked closes succeeded
+  fixture_inventory: 17 panes and two direct buffers explicitly retired; pass destroyed; Owner dropped
+  validation_layer: absent; no validation-layer coverage claimed
+  visual_review: CPU/GPU raw and lossless PNG projections matched; all sixteen text/widget images inspected
+  preserved_failures: Offline cache miss, TextError formatting compile failure and shader workspace-path test failure
+    remain recorded. Only affected targets were rerun; no duplicate shader credit.
+- kind: physical_resource_return
+  status: released
+  compiler_monitor_exit: 0
+  tracked_vctip_pid: 53308
+  observed_retirement_utc: '2026-12-05T23:19:22.9976001Z'
+  fresh_empty_compiler_scan_utc: '2026-12-05T23:20:15.6127661Z'
+  observation: No process stop. GPU window returned after native closure; CPU/target window returned after natural
+    compiler retirement. Root holds no runtime or resource lease.
+- kind: independent_legacy_closed_runtime_qualification
+  reviewer: proof_adapter
+  status: scoped_pass
+  cases: 5
+  failed: 0
+  ignored: 0
+  filtered: 0
+  result_sha256: 2ffc85d01aa16e3a4b77ff3f486db29a7c33606f79dbed35b543c11fbda36495
+  original_job: 2 total / 0 active / 0 terminated; original numeric exit zero
+  checked_closes: 84
+  validation_layer: absent
+  pixel_scope: Existing internal assertion output; no new raw capture claim
+  first_preflight: Original attempt01 rejected before output/Cargo/GPU creation; cross-call environment digest differed.
+    Preserved, not counted as a pass.
+blockers:
+- Official isolated candidate checks, guarded publication and independent origin reread remain unperformed.
+- Host temporarily owns the brief two offline metadata resolutions; no asset Cargo during that gap.
+next_action: Finish exact candidate config/absence binding, then run only the affected owning checks and two existing
+  GPU operations inside the official helper candidate after actual resource handback. Preserve prior standalone76+1+5
+  evidence.

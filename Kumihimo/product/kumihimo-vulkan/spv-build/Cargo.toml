@@ -1,0 +1,13 @@
+[package]
+name = "spv-build"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Offline WGSL to SPIR-V for kumihimo-vulkan's UI pass; never in a product build closure"
+
+# Its own workspace keeps naga out of the product dependency closure.
+# tests/ui_shaders.rs pins the original lane's isolated compiler lock.
+[workspace]
+
+[dependencies]
+naga = { version = "=27.0.3", default-features = false, features = ["wgsl-in", "spv-out"] }

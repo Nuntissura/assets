@@ -1,0 +1,21 @@
+[package]
+name = "hsk-studio-ui-text"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97.1"
+license = "MIT OR Apache-2.0"
+
+[features]
+default = []
+
+[dependencies]
+hsk-studio-accord = { git = "https://github.com/Nuntissura/assets.git", rev = "12133fdfcf9ce0627d2c5915b3b0157b4a4f8452", version = "=0.1.0", default-features = false }
+hsk-studio-prism = { git = "https://github.com/Nuntissura/assets.git", rev = "12133fdfcf9ce0627d2c5915b3b0157b4a4f8452", version = "=0.1.0", default-features = false }
+hsk-studio-type = { git = "https://github.com/Nuntissura/assets.git", rev = "12133fdfcf9ce0627d2c5915b3b0157b4a4f8452", version = "=0.1.0", default-features = false }
+kumihimo-ui = { path = "../kumihimo-ui", version = "=0.1.0", default-features = false }
+
+[dev-dependencies]
+hsk-studio-interop-raster = { git = "https://github.com/Nuntissura/assets.git", rev = "12133fdfcf9ce0627d2c5915b3b0157b4a4f8452", version = "=0.1.0", default-features = false }
+
+[lib]
+path = "src/lib.rs"

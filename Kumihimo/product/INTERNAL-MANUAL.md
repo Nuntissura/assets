@@ -1,7 +1,7 @@
 ---
 file_id: KUM-INTERNAL-USER-MANUAL-v1
 file_kind: internal-user-manual
-updated_at: '2026-10-14'
+updated_at: '2026-12-05'
 ---
 
 <topic id="start-here">
@@ -14,7 +14,7 @@ Kumihimo supplies the arrangement system for an application: nested frames, tabs
 
 This is the original `Kumihimo/` component in the shared Assets repository. Update reusable frame/window capabilities here before adopting a pinned source revision in a host. Host authorization, document undo, storage and telemetry remain host responsibilities.
 
-This download contains Rust libraries, source and example hosts. It is not a finished standalone editor, browser or desktop window manager. The packages currently use Cargo path dependencies and are marked `publish = false`; downloading the source does not install an executable. The examples let you inspect selected behavior before integrating it into your own application.
+This download contains Rust libraries, source and example hosts. It is not a finished standalone editor, browser or desktop window manager. Package manifests define their dependencies and publication settings; the optional UI text adapter also pins its Studio engine dependencies by Git revision. Downloading source does not install an executable. The examples let you inspect selected behavior before integrating it into your own application.
 
 The core has no GUI or content engine. Optional desktop and web adapters provide usable presentations. Their existence does not mean every feature works identically on every platform.
 
@@ -125,12 +125,39 @@ Kumihimo owns arrangement records and validates arrangement commands. The host o
 | [kumihimo-web](kumihimo-web/Cargo.toml) | Browser adapter/pilot; `wasm` exports bindings, development `drops` selects file/task transfer. |
 | [kumihimo-render-bridge](kumihimo-render-bridge/Cargo.toml) | Bounded pixel/identity/lifecycle contracts and the optional `desktop` composition experiment. |
 | [kumihimo-external-apps](kumihimo-external-apps/Cargo.toml) | Explicit selected-window placement and recovery. Optional `windows` enables the native backend. |
+| [kumihimo-ui](kumihimo-ui/Cargo.toml) | Renderer-independent tree, display list, CPU painter, interaction and semantic tree. New canonical source is under WP-KUM-026 validation. |
+| [hsk-studio-ui-text](hsk-studio-ui-text/Cargo.toml) | Optional `TextPort` adapter over the pinned Studio text engine. It shapes one Latn/en line and selects a registered face by weight; it does not supply a fallback chain. |
+| [kumihimo-vulkan](kumihimo-vulkan/Cargo.toml) | Ash renderer for the UI display list. Canonical import and host-injected recording support are under WP-KUM-026 validation. |
 
 Add the selected package as a Cargo path dependency relative to your host's manifest. Keep the package's sibling dependencies with it. Use one canonical arrangement owner: when using the content Controller, adapters borrow that Controller instead of maintaining a second arrangement.
 
 The desktop workspace includes a local `accesskit_windows` patch for quiet native accessibility actions. Cargo patches do not propagate through a path dependency. A consuming desktop host requiring that behavior must retain the patched source and apply the workspace-root patch described in the [desktop reference](README.md); without it, quiet native UIA invocation is unsupported.
 
 The core and content packages do not require Servo or WGPU. Choose the graphics experiment separately rather than pulling browser/graphics infrastructure into every host.
+
+</topic>
+
+<topic id="direct-ui-validation">
+
+## Direct UI validation status
+
+The two imported UI lanes are undergoing independent validation. These three new packages declare Rust 1.97.1 or newer. Their original Studio revisions are `12133fdfcf9ce0627d2c5915b3b0157b4a4f8452` for the tree/text adapter and `88b5500c90b212e2c13702b3732816f19a6b42c3` for the Vulkan pass. Later Studio frame/spine source is not included. Existing desktop and web adapters remain available.
+
+`Panel::update` builds the tree, `Panel::display_list` emits drawing data, and `paint::paint` renders it into an RGBA8 `Canvas`. Hosts provide text through `TextPort`. `Text::shape_diagnostics()` reports a bounded refusal count and the last typed shaping error without retaining labels. The current ID grammar and generated Dark/Light token values remain the defaults; host-supplied ID policy, token/motion inputs and complete multilingual text mechanics are separate outstanding capabilities.
+
+The legacy Vulkan `Owner` and `UiPass` manage their own asset-local submission path. An operation timeout refuses further work but does not establish GPU completion. Submitted staging remains retained; final legacy teardown can wait beyond the operation timeout for completion or observed device loss. The separate `borrowed::PassObjects` API records commands for an asynchronous host without using that owned submission path.
+
+`prepare::prepare_frame` snapshots a fresh frame into immutable RGBA8 textures, aligned upload/instance bytes and draw requirements. Each pass retains separate complete glyph and icon pages. `FrameCaps` bounds logical payload and element metadata during materialization, excluding allocator overhead and prior recorder/text/provider allocations. It is not a process memory budget or device authorization.
+
+[KUM-UI-HOST-001] Before `PassObjects::create`, the host authorizes the actual device and allocates/writes the exact prepared resources under its own claim and budget. The unsafe constructor consumes the prepared frame and binding metadata, then creates only pipeline/layout/descriptor objects. Raw handle equality does not prove authorization.
+
+[KUM-UI-HOST-002] The host retains its lease, images, buffers and pass objects before submission, including the synchronous recording callback and final submission reauthorization. The host transitions sampled images into `ShaderRead` and the target into `ColorAttachment` through its own authorized recording interface.
+
+[KUM-UI-HOST-003] `PassObjects::record` receives freshly authorized device metadata and an already-recording command buffer. It balances each texture upload through `TransferDst` back to `ShaderRead`, clears/loads and draws the target, and leaves the target in `ColorAttachment`. The host owns subsequent readback and transitions. Recording is one-shot and its `RecordedOnly` result establishes neither submission nor completion.
+
+[KUM-UI-HOST-004] The host retains every referenced object across pending work, aborts, refusals and timeouts until its actual release decision. It then calls unsafe `PassObjects::destroy` with the original generation and actual retirement or retained-handle authorization, before releasing the device lease. The returned object has no GPU-owning `Drop`; omitting explicit destruction abandons handles rather than making in-flight destruction safe. A release enum is a statement of caller authority, not a proof producer.
+
+The current WP-KUM-026 round has independent source reviews and scoped runtime qualification: 76 distinct CPU cases and one borrowed GPU fixture passed as x64 executables on Windows ARM64. The Adreno X2-85 capture matched its CPU reference exactly across seven atlas passes. The Khronos validation layer was absent, so no validation-layer coverage is claimed. The five existing legacy `UiPass::draw` GPU cases also passed with independent closed-evidence qualification: four-scale primitive/gallery parity, cold/warm/reset/growth, refused-frame cleanup and split staging uploads. Their original Job retired naturally; this assertion-output proof is separate from the borrowed fixture captured pixels. Normal isolated publication-candidate checks remain required. Physical x64 hardware acceptance, Host adoption and production device authorization remain separate. Follow WP-KUM-026 and the repository's current single-compiler and GPU admission rules before running proof commands.
 
 </topic>
 
