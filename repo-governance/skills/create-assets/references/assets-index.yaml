@@ -2785,6 +2785,36 @@ assets:
   governance:
     mode: none
   work_scope: assets/host-pacing-gate
+- id: ADDRESS-GUARD-ASSET-001
+  name: address_guard
+  path: assets/address-guard
+  kind: asset
+  purpose: Address guard for outbound HTTP clients; classifies an IP address as allowed public unicast or refuses
+    it with a stable rule id, and validates a whole DNS answer set for one request.
+  capabilities:
+  - Refuse special-use, private, loopback, link-local, CGNAT, multicast, reserved, documentation and cloud-metadata
+    IPv4 and IPv6 addresses (SSRF address check)
+  - Allow IPv6 only inside 2000::/3, classify IPv4-mapped addresses as IPv4, refuse NAT64 and 6to4 without unwrapping
+  - Validate a DNS answer set; non-empty, a bound on answers, the request's port, the IP literal, exact socket-address
+    permits
+  - At least as strict as both Ferric_Forager private address checks, proven against their lists as test data
+  status: source-present
+  rationale: No catalog asset owns a reusable address guard. Ferric_Forager's checks (fforager-net address.rs, fforager-transport
+    policy.rs) are private, tied to reqwest, rustls, tokio and webpki-roots, built for edition 2024 and rustc 1.97.1,
+    and Ferric_Forager is unfinished, so it cannot own a shared guard now; Ferric adopting this crate is a later
+    Ferric matter. A dependency-free edition 2021 crate lets VoxVulgi Sourcebook fetching (WP-0367) and any HTTP
+    client share one guard.
+  manual: assets/address-guard/README.md
+  contract: assets/address-guard/README.md
+  packages:
+  - name: address_guard
+    manifest: assets/address-guard/Cargo.toml
+    version: 0.1.0
+    api: assets/address-guard/src/lib.rs
+    depends_on: []
+  governance:
+    mode: none
+  work_scope: assets/address-guard
 drafts:
 - id: HANDSHAKE-SWARM-STATE-DRAFT-001
   path: hskernel/crates/handshake_swarm_state

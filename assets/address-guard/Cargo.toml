@@ -1,0 +1,12 @@
+[package]
+name = "address_guard"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+license = "MIT OR Apache-2.0"
+description = "Classifies IP addresses and DNS answer sets for outbound HTTP: refuses special-use, private, loopback, link-local, NAT64, 6to4 and cloud-metadata addresses"
+publish = false
+
+[lib]
+name = "address_guard"
+path = "src/lib.rs"
