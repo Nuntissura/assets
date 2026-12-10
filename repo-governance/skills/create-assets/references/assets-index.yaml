@@ -2756,6 +2756,35 @@ assets:
   governance:
     mode: none
   work_scope: assets/packet-flow
+- id: HOST-PACING-GATE-ASSET-001
+  name: host_pacing_gate
+  path: assets/host-pacing-gate
+  kind: asset
+  purpose: Per-host request pacing for polite fetchers; one request in flight per host, class intervals with jitter,
+    daily caps per class and refusal waits that honour the site's Retry-After.
+  capabilities:
+  - One request in flight per host through an RAII permit, released on drop and on panic
+  - Per-class minimum interval from the end of the previous request, plus bounded jitter
+  - Per-class daily caps per host on UTC days with rollover at midnight
+  - Refusal waits doubling per level up to a maximum, or the site's Retry-After clamped to bounds
+  - Retry-After parsing of delta-seconds and the three RFC 9110 HTTP-date forms
+  - Host-owned persistence through a HostStore trait and an injectable clock with a test FakeClock
+  status: source-present
+  rationale: No catalog asset owns per-host pacing. rss-acquisition has per-job backoff with an optional retry tick
+    only, Ferric_Forager's transport has no Retry-After handling and its checks are private, and the hsk-studio-session
+    admission is a session capacity budget, not HTTP host pacing. A std-only crate lets VoxVulgi Sourcebook fetching
+    (WP-0367) and other polite fetchers share one gate without an HTTP client or an address guard.
+  manual: assets/host-pacing-gate/README.md
+  contract: assets/host-pacing-gate/README.md
+  packages:
+  - name: host_pacing_gate
+    manifest: assets/host-pacing-gate/Cargo.toml
+    version: 0.1.0
+    api: assets/host-pacing-gate/src/lib.rs
+    depends_on: []
+  governance:
+    mode: none
+  work_scope: assets/host-pacing-gate
 drafts:
 - id: HANDSHAKE-SWARM-STATE-DRAFT-001
   path: hskernel/crates/handshake_swarm_state

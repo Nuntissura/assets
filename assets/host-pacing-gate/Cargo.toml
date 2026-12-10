@@ -1,0 +1,8 @@
+[package]
+name = "host_pacing_gate"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+license = "MIT OR Apache-2.0"
+description = "Per-host request pacing: one request in flight per host, class intervals with jitter, daily caps, refusal waits and Retry-After"
+publish = false
