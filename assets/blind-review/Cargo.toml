@@ -1,0 +1,12 @@
+[package]
+name = "blind-review"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+license = "MIT OR Apache-2.0"
+description = "Blind visual comparisons of N arms: seeded slot shuffle, answer key kept apart from the public set, append-only pick events, CUIR1 result-text grammar, tally per group with binomial p and slot bias, contact-sheet cell plan"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

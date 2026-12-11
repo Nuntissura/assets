@@ -1,0 +1,217 @@
+{
+ "source": "operator handwritten picks, photo 2026-12-11",
+ "shuffle_seed": 20261211,
+ "picks": [
+  {
+   "pair": 1,
+   "key": "face-01-R0-s0",
+   "pick": "A",
+   "winner": "v7"
+  },
+  {
+   "pair": 2,
+   "key": "face-01-R0-s1",
+   "pick": "A",
+   "winner": "v7"
+  },
+  {
+   "pair": 3,
+   "key": "face-01-R0-s2",
+   "pick": "A",
+   "winner": "v7"
+  },
+  {
+   "pair": 4,
+   "key": "face-01-R0-s3",
+   "pick": "A",
+   "winner": "v7"
+  },
+  {
+   "pair": 5,
+   "key": "face-01-R0-s4",
+   "pick": "B",
+   "winner": "v8"
+  },
+  {
+   "pair": 6,
+   "key": "face-01-R0-s5",
+   "pick": "B",
+   "winner": "v7"
+  },
+  {
+   "pair": 7,
+   "key": "face-01-R0-s6",
+   "pick": "B",
+   "winner": "v8"
+  },
+  {
+   "pair": 8,
+   "key": "face-01-R0-s7",
+   "pick": "B",
+   "winner": "v7"
+  },
+  {
+   "pair": 9,
+   "key": "face-01-R5-s0",
+   "pick": "B",
+   "winner": "v8"
+  },
+  {
+   "pair": 10,
+   "key": "face-01-R5-s1",
+   "pick": "B",
+   "winner": "v8"
+  },
+  {
+   "pair": 11,
+   "key": "face-01-R5-s2",
+   "pick": "B",
+   "winner": "v7"
+  },
+  {
+   "pair": 12,
+   "key": "face-01-R5-s3",
+   "pick": "A",
+   "winner": "v7"
+  },
+  {
+   "pair": 13,
+   "key": "face-01-R5-s4",
+   "pick": "B",
+   "winner": "v7"
+  },
+  {
+   "pair": 14,
+   "key": "face-01-R5-s5",
+   "pick": "A",
+   "winner": "v7"
+  },
+  {
+   "pair": 15,
+   "key": "face-01-R5-s6",
+   "pick": "B",
+   "winner": "v8"
+  },
+  {
+   "pair": 16,
+   "key": "face-01-R5-s7",
+   "pick": "A",
+   "winner": "v8"
+  },
+  {
+   "pair": 17,
+   "key": "face-10-R0-s0",
+   "pick": "B",
+   "winner": "v7"
+  },
+  {
+   "pair": 18,
+   "key": "face-10-R0-s1",
+   "pick": "B",
+   "winner": "v8"
+  },
+  {
+   "pair": 19,
+   "key": "face-10-R0-s2",
+   "pick": "B",
+   "winner": "v8"
+  },
+  {
+   "pair": 20,
+   "key": "face-10-R0-s3",
+   "pick": "B",
+   "winner": "v7"
+  },
+  {
+   "pair": 21,
+   "key": "face-10-R0-s4",
+   "pick": "B",
+   "winner": "v7"
+  },
+  {
+   "pair": 22,
+   "key": "face-10-R0-s5",
+   "pick": "A",
+   "winner": "v7"
+  },
+  {
+   "pair": 23,
+   "key": "face-10-R0-s6",
+   "pick": "A",
+   "winner": "v7"
+  },
+  {
+   "pair": 24,
+   "key": "face-10-R0-s7",
+   "pick": "B",
+   "winner": "v7"
+  },
+  {
+   "pair": 25,
+   "key": "face-10-R5-s0",
+   "pick": "A",
+   "winner": "v8"
+  },
+  {
+   "pair": 26,
+   "key": "face-10-R5-s1",
+   "pick": "A",
+   "winner": "v8"
+  },
+  {
+   "pair": 27,
+   "key": "face-10-R5-s2",
+   "pick": "A",
+   "winner": "v7"
+  },
+  {
+   "pair": 28,
+   "key": "face-10-R5-s3",
+   "pick": "A",
+   "winner": "v8"
+  },
+  {
+   "pair": 29,
+   "key": "face-10-R5-s4",
+   "pick": "B",
+   "winner": "v8"
+  },
+  {
+   "pair": 30,
+   "key": "face-10-R5-s5",
+   "pick": "B",
+   "winner": "v8"
+  },
+  {
+   "pair": 31,
+   "key": "face-10-R5-s6",
+   "pick": "A",
+   "winner": "v7"
+  },
+  {
+   "pair": 32,
+   "key": "face-10-R5-s7",
+   "pick": "A",
+   "winner": "v8"
+  }
+ ],
+ "per_column": {
+  "face-01-R0": {
+   "v8": 2,
+   "v7": 6
+  },
+  "face-01-R5": {
+   "v8": 4,
+   "v7": 4
+  },
+  "face-10-R0": {
+   "v8": 2,
+   "v7": 6
+  },
+  "face-10-R5": {
+   "v8": 6,
+   "v7": 2
+  }
+ },
+ "v8_total": 14
+}

@@ -2815,6 +2815,43 @@ assets:
   governance:
     mode: none
   work_scope: assets/address-guard
+- id: BLIND-REVIEW-ASSET-001
+  name: blind-review
+  path: assets/blind-review
+  kind: asset
+  purpose: Blind visual comparisons of N arms (LoRA versions, checkpoints); seeded slot shuffle A..Z per item, answer
+    key kept apart from the public set, append-only pick events, CUIR1 result-text grammar, tally per group and
+    overall, contact-sheet cell plan. Pure logic, std plus serde; hosts store files and draw the GUI.
+  capabilities:
+  - Build a review set of 2 to 26 arms with a deterministic seeded slot order per item (SplitMix64, Fisher-Yates)
+    and an as-listed, interleaved or random display order
+  - Public set view without arm names or candidate refs, a separate answer key, and an 8-hex fingerprint that catches
+    picks from a wrong or stale set
+  - Pick events (slot, tie, none is her) with notes, set note, undo and reveal; fold to current state with latest
+    wins, undo of the last pick and after-reveal picks kept but excluded
+  - CUIR1 result-text grammar for phone, chat and paper replies (header optional) with all-or-nothing parsing and
+    precise errors, plus the writer for the same grammar
+  - Tally per group and overall; wins per arm, ties, nones, decisive count, leader and share, one-sided binomial
+    p of leader vs runner-up, slot bias, unanswered count and an optional host-stated rule result
+  - Contact-sheet cell plan (reference first, then slot letters) with an optional backend variant carrying candidate
+    refs, and paging
+  status: source-present
+  rationale: No catalog asset owns blind A/B/N review. Catalog search on 2026-12-11 (blind, A/B review, pick, tally,
+    shuffle, comparison, review, vote, contact sheet) found only unrelated matches (Cabinet, Handpick search, hsscrap
+    capture metadata, Studio composite and package crates). CUI-Studio WP-045 (refinement v2, operator Q2 answer
+    2026-12-11) needs one tally shared by the Studio backend, its headless request kinds and workbench agents, for
+    any number of arms.
+  manual: assets/blind-review/README.md
+  contract: assets/blind-review/README.md
+  packages:
+  - name: blind-review
+    manifest: assets/blind-review/Cargo.toml
+    version: 0.1.0
+    api: assets/blind-review/src/lib.rs
+    depends_on: []
+  governance:
+    mode: none
+  work_scope: assets/blind-review
 drafts:
 - id: HANDSHAKE-SWARM-STATE-DRAFT-001
   path: hskernel/crates/handshake_swarm_state
