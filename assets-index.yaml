@@ -2846,7 +2846,7 @@ assets:
   packages:
   - name: blind-review
     manifest: assets/blind-review/Cargo.toml
-    version: 0.1.0
+    version: 0.1.1
     api: assets/blind-review/src/lib.rs
     depends_on: []
   governance:

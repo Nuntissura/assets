@@ -199,7 +199,10 @@ pub fn parse_result_text(set: &ReviewSet, text: &str, origin: Origin, at: &str) 
                 w += 1;
                 while w < words.len() {
                     let t = &line[words[w].0..words[w].1];
-                    if pick_token(t).is_some() || note_marker(t).is_some() {
+                    // A fingerprint is 8 hex digits and may end in a letter ("2688070d"), which also reads as a
+                    // pick ("item 2688070, choice D"); in the header it is the fingerprint (no set has that many items).
+                    let fingerprint_like = t.len() == 8 && t.bytes().all(|b| b.is_ascii_hexdigit());
+                    if !(header.len() < 2 && fingerprint_like) && (pick_token(t).is_some() || note_marker(t).is_some()) {
                         break;
                     }
                     header.push(t);

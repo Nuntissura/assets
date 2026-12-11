@@ -331,6 +331,25 @@ fn grammar_parses_header_picks_and_notes() {
     assert!(p.warnings.iter().any(|w| w.contains("not checked")));
 }
 
+/// A fingerprint of digits ending in a letter ("2688070d", leeseo step 5, 2026-12-11) also reads as a pick
+/// ("item 2688070, choice D"); in the header it must count as the fingerprint, with or without the set id.
+#[test]
+fn grammar_reads_a_pick_shaped_fingerprint_in_the_header() {
+    let (mut set, _) = build(&input(&["v4", "v7", "v8"], 2, 3, 1, Order::Interleave)).unwrap();
+    set.fingerprint = "2688070d".into();
+    for text in [format!("CUIR1 {} 2688070d\n1A 2B", set.id), "CUIR1 2688070d\n1A 2B".to_string(), "CUIR1 2688070D 1A 2B".to_string()] {
+        let p = parse_result_text(&set, &text, Origin::Phone, "t").unwrap_or_else(|e| panic!("{text:?}: {e:?}"));
+        assert!(p.fingerprint_checked, "{text:?}");
+        let st = fold(&set, &p.events);
+        assert_eq!(st.choice(1), Some(Choice::Slot('A')));
+        assert_eq!(st.choice(2), Some(Choice::Slot('B')));
+    }
+    // The round trip the phone page and result_text use.
+    let st = fold(&set, &parse_result_text(&set, "1A 2B", Origin::Phone, "t").unwrap().events);
+    let again = parse_result_text(&set, &result_text(&set, &st), Origin::Phone, "t").unwrap();
+    assert!(again.fingerprint_checked);
+}
+
 #[test]
 fn grammar_reports_precise_errors() {
     let (set, _) = build(&input(&["v7", "v8"], 2, 2, 1, Order::Interleave)).unwrap();
