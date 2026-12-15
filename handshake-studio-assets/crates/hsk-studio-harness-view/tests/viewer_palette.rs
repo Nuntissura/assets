@@ -377,10 +377,15 @@ fn hostile_queries_are_refused_typed_or_match_nothing() {
 /// id that is no row is `palette_row_unknown`. A refusal runs nothing.
 #[test]
 fn a_leaf_row_runs_as_its_menu_leaf_and_a_palette_only_row_is_refused() {
-    type Outcome = Result<(String, String, Vec<String>, Option<serde_json::Value>), String>;
-    let shape = |r: Result<menu_tree::MenuRun, Box<menu_tree::MenuRefusal>>| -> Outcome { r.map(|run| (run.id, run.command, run.params.keys().cloned().collect(), run.undo_name)).map_err(|e| e.code) };
-    // The same leaf through the palette and through the menu, on twin viewers: one outcome.
-    let mut ran = 0usize;
+    // Layer IDs include the document's time fields. Both viewers must start from the same package.
+    let path = std::env::temp_dir().join(format!("viewer-palette-{}.handshake", std::process::id()));
+    selected().save(&path, false).unwrap();
+    let twin = || {
+        let mut v = empty();
+        v.open(&path).unwrap();
+        v.select(Some(v.layers().first().unwrap().layer_id.clone()));
+        v
+    };
     for (leaf, command) in [
         ("studio.object.layer.new", "layer.new_raster_layer"),
         ("studio.insert.layer.pixel_layer", "layer.new_raster_layer"),
@@ -388,21 +393,31 @@ fn a_leaf_row_runs_as_its_menu_leaf_and_a_palette_only_row_is_refused() {
         ("studio.edit.duplicate", "layer.duplicate_layer"),
         ("studio.select.deselect", "layer.select"),
     ] {
-        let (mut by_palette, mut by_menu) = (selected(), selected());
+        let (mut by_palette, mut by_menu) = (twin(), twin());
         let (bar, state) = by_palette.studio_menu(&MenuContext::everything());
         assert!(palette::view(&bar).entry(leaf).is_some(), "{leaf} is a palette row");
-        let got = shape(by_palette.run_palette_row_in(&bar, &state, leaf));
+        let got = by_palette.run_palette_row_in(&bar, &state, leaf).unwrap();
         let (bar, state) = by_menu.studio_menu(&MenuContext::everything());
-        let want = shape(by_menu.run_menu_leaf_in(&bar, &state, leaf));
+        let want = by_menu.run_menu_leaf_in(&bar, &state, leaf).unwrap();
         assert_eq!(got, want, "{leaf}");
-        if let Ok((id, ran_command, _, _)) = &got {
-            assert_eq!((id.as_str(), ran_command.as_str()), (leaf, command), "{leaf}");
-            ran += 1;
+        assert_eq!((got.id.as_str(), got.command.as_str()), (leaf, command), "{leaf}");
+        for (viewer, run) in [(&by_palette, &got), (&by_menu, &want)] {
+            let history = viewer.run().history();
+            if command == "layer.select" {
+                assert!(run.undo_name.is_none());
+                assert_eq!(history["undo"], serde_json::json!([]));
+            } else {
+                let id = run.result.as_str().unwrap();
+                assert!(viewer.layers().iter().any(|layer| layer.layer_id == id), "{leaf}: created layer");
+                let label = run.undo_name.as_ref().unwrap();
+                assert!(label.as_str().unwrap().ends_with(id), "{leaf}: {label}");
+                assert_eq!(history["undo"], serde_json::json!([label]));
+            }
         }
         assert_eq!(by_palette.layers().len(), by_menu.layers().len(), "{leaf}: the same document");
         assert_eq!(by_palette.run().history()["undo"], by_menu.run().history()["undo"], "{leaf}: the same undo names");
     }
-    assert!(ran >= 1, "at least one leaf ran through the palette");
+    std::fs::remove_file(path).unwrap();
 
     // A greyed leaf: the menu's own refusal, with the node's record; nothing ran.
     let mut v = empty();
