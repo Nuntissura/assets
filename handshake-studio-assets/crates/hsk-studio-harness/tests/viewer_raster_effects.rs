@@ -737,3 +737,78 @@ fn effect_and_adjustment_rows_run_through_the_process_with_the_callers_attributi
     assert_eq!(created["attribution"]["actor"]["account_id"], "lane-fx");
     assert_eq!(s.close(), 1, "the session refused a row (effect.update), so it ends with exit 1");
 }
+
+#[test]
+fn effects_repair_uncropped_dng_preserves_long_caller_metadata() {
+    use hsk_studio_develop::{DngCompression, DngPreview};
+    let scratch = Scratch::new("effects-packet");
+    let source = scratch.0.join("photo.dng");
+    std::fs::write(&source, synthetic_dng(64, 48)).unwrap();
+    let mut viewer = open(&source);
+    let packet = format!(
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:owner="urn:test" owner:Note="{}"/></rdf:RDF></x:xmpmeta>"#,
+        "z".repeat(70_000)
+    );
+    viewer.set_develop_dng_xmp(Some(packet.as_bytes().to_vec())).unwrap();
+    let out = scratch.0.join("uncropped.dng");
+    let dng = DevelopExport::Dng { compression: DngCompression::None, preview: DngPreview::Medium, allow_dropped: true };
+    let report = viewer.export_develop(&out, dng, false).unwrap();
+    let bytes = std::fs::read(out).unwrap();
+    let c = tiff::Container::parse(&bytes, &tiff::Limits::default()).unwrap();
+    let ifds = c.walk().unwrap();
+    assert_eq!(c.bytes(ifds[0].find(700).unwrap()).unwrap(), packet.as_bytes());
+    assert_eq!(report["xmp_crop_keys"], "unchanged");
+}
+
+#[test]
+fn effects_repair_entry_commands_own_their_history_and_operation() {
+    let scratch = Scratch::new("effects-history");
+    let src = scratch.0.join("solo.psd");
+    std::fs::write(&src, solo_psd()).unwrap();
+    let mut v = open(&src);
+    let solo = layer(&v, "solo");
+    let edit = |v: &mut Viewer, id: &str, body: Value| {
+        let start = v.run().ops().len();
+        ok(v, id, body);
+        assert_eq!(undo(v).last().unwrap(), id);
+        let ops = &v.run().ops()[start..];
+        assert_eq!(ops.len(), 1);
+        assert_eq!(ops[0]["op"], id);
+        assert_eq!(ops[0]["command_id"], id);
+    };
+    edit(&mut v, "effect.apply", json!({"layer": solo, "filter_kind": "sharpen"}));
+    edit(&mut v, "effect.update", json!({"layer": solo, "instance": "fx-1", "opacity": 60}));
+    edit(&mut v, "effect.toggle", json!({"layer": solo, "instance": "fx-1", "enabled": false}));
+    edit(&mut v, "effect.apply", json!({"layer": solo, "filter_kind": "box_blur"}));
+    edit(&mut v, "effect.reorder", json!({"layer": solo, "instance": "fx-2", "to": 0}));
+    edit(&mut v, "effect.remove", json!({"layer": solo, "instance": "fx-2"}));
+    let adj = ok(&mut v, "adjustment.create", json!({"adjustment": {"kind": "invert"}}));
+    edit(&mut v, "adjustment.edit", json!({"layer": adj["layer_id"], "adjustment": {"kind": "posterize", "levels": 4}}));
+}
+
+#[test]
+fn effects_repair_move_cannot_strand_a_liquify_mesh() {
+    let scratch = Scratch::new("effects-move");
+    let src = scratch.0.join("wide.psd");
+    let ink = L { name: "ink", rect: [8, 8, 24, 24], channels: vec![(0, vec![120; 256]), (1, vec![30; 256]), (2, vec![200; 256])] };
+    std::fs::write(&src, layered_psd(512, 64, &[ink])).unwrap();
+    let mut v = open(&src);
+    let id = layer(&v, "ink");
+    let (x, y, w, h) = content_bounds(&mut v, &id);
+    ok(&mut v, "effect.apply", json!({"layer": id, "filter_kind": "liquify", "params": {"mesh": mesh(x, y, w, h, 8), "resample": "bilinear"}}));
+    let before = scratch.0.join("before.png");
+    v.export(&before, ExportFormat::Png, false).unwrap();
+    let history = undo(&v);
+    let rev = revision(&v);
+    let entry = v.run().document_entry("raster_records").unwrap().to_vec();
+    let moved = v.move_content(&id, 256.0, 0.0);
+    let after = scratch.0.join("after.png");
+    v.export(&after, ExportFormat::Png, false).unwrap();
+    assert_eq!(moved.unwrap_err().code, "parameter_invalid");
+    assert_eq!((revision(&v), undo(&v)), (rev, history));
+    assert_eq!(v.run().document_entry("raster_records").unwrap(), entry.as_slice());
+    assert_eq!(std::fs::read(before).unwrap(), std::fs::read(after).unwrap());
+    ok(&mut v, "effect.remove", json!({"layer": id, "instance": "fx-1"}));
+    v.move_content(&id, 256.0, 0.0).unwrap();
+    v.export(&scratch.0.join("moved.png"), ExportFormat::Png, false).unwrap();
+}
