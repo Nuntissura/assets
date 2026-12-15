@@ -92,6 +92,70 @@ class CatalogBehavior(unittest.TestCase):
         self.assertIn("UNINDEXED_ORIGIN_PACKAGE", self.codes())
         self.assertFalse((self.root / "remote-new").exists())
 
+    def retain_device(self):
+        self.git("checkout", "-b", "device")
+        self.write("Cargo.toml", '[workspace]\nmembers=["proof"]\n[workspace.package]\nversion="1.0.0"\n')
+        self.write("proof/Cargo.toml", '[package]\nname="proof"\nversion.workspace=true\n')
+        self.write("proof/src/lib.rs", "pub fn proof() {}\n")
+        self.git("add", ".")
+        self.git("commit", "-m", "device package")
+        self.git("push", "origin", "device")
+        ids = self.git("rev-parse", "HEAD:proof", "HEAD:proof/Cargo.toml", "HEAD:Cargo.toml").decode().splitlines()
+        self.git("checkout", "main")
+        self.index["retained_packages"] = [{
+            "manifest": "proof/Cargo.toml", "name": "proof", "version": "1.0.0",
+            "review_with": "EXAMPLE-001", "reason": "Device proof only",
+            "variants": [{"branches": ["device"], "tree": ids[0], "blob": ids[1], "workspace": ids[2]}],
+        }]
+        self.save()
+        catalog.refresh(self.root)
+        self.publish()
+        catalog.install(self.root, self.installed)
+
+    def test_retained_package_is_not_an_installable_or_blanket_exclusion(self):
+        self.retain_device()
+        result = catalog.parity(self.root, [self.installed])
+        self.assertEqual(result["findings"], [])
+        row, = result["retained_packages"]
+        self.assertEqual(row["branch"], "device")
+        self.assertEqual(row["commit"], self.git("rev-parse", "origin/device").decode().strip())
+        self.assertEqual(row["workspace"], self.index["retained_packages"][0]["variants"][0]["workspace"])
+        self.assertNotIn("proof/Cargo.toml", catalog.packages(catalog.Tree(self.root), self.index))
+        self.git("push", "origin", "device:another")
+        self.assertIn("UNINDEXED_ORIGIN_PACKAGE", self.codes())
+        self.git("push", "origin", "--delete", "device")
+        self.assertIn("RETAINED_PACKAGE_MISSING", self.codes())
+
+    def test_retained_source_and_workspace_changes_invalidate_the_review(self):
+        self.retain_device()
+        for path, content in [("Cargo.toml", "\n# updated workspace\n"), ("proof/src/lib.rs", "// edit\n")]:
+            self.git("checkout", "device")
+            self.write(path, (self.root / path).read_text() + content)
+            self.git("commit", "-am", "change")
+            self.git("push", "origin", "device")
+            self.git("checkout", "main")
+            self.assertIn("UNINDEXED_ORIGIN_PACKAGE", self.codes())
+            self.assertFalse(catalog.parity(self.root, [self.installed])["retained_packages"])
+            self.git("checkout", "device")
+            self.git("revert", "--no-edit", "HEAD")
+            self.git("push", "origin", "device")
+            self.git("checkout", "main")
+            self.assertEqual(self.codes(), set())
+
+    def test_retention_rejects_duplicate_bindings_invalid_hashes_and_unknown_owners(self):
+        self.retain_device()
+        record = self.index["retained_packages"][0]
+        variant = record["variants"][0]
+        for obj, key, value in [(record, "review_with", "UNKNOWN"), (variant, "tree", "x"),
+                                (variant, "branches", ["device", "device"]),
+                                (variant, "branches", ["main"]), (record, "reason", "")]:
+            original = obj[key]
+            obj[key] = value
+            self.save()
+            catalog.refresh(self.root)
+            self.assertTrue(catalog.check(self.root))
+            obj[key] = original
+
     def test_remote_updates_are_fetched_and_do_not_overwrite_local_work(self):
         self.write("example/src/lib.rs", "pub fn answer() -> u8 { 44 }\n")
         self.publish()

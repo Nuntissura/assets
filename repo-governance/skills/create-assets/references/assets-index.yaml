@@ -1,9 +1,9 @@
 schema: assets.index.v1
-catalog_version: 1.1.0
-updated_at: '2026-10-28'
+catalog_version: 1.2.0
+updated_at: '2026-12-15'
 coverage: complete
-coverage_note: All first-party package manifests in this checkout and all fetched origin branches are classified.
-  Source-only unfinished folders are listed separately; presence does not establish product readiness.
+coverage_note: Canonical packages have separate records from drafts and retained branch variants. Retained variants
+  support source comparison only. Coverage does not establish runtime compatibility.
 repository:
   url: https://github.com/Nuntissura/assets
   branch: codex/handpick
@@ -2976,3 +2976,575 @@ legacy_root_paths:
   assets/shared: shared
   assets/handshake-studio-assets: handshake-studio-assets
 source_aliases: {}
+retained_packages:
+- manifest: handshake-studio-assets/crates/hsk-studio-interop-fig-base/Cargo.toml
+  name: hsk-studio-interop-fig-base
+  version: 0.1.0
+  review_with: HSK-STUDIO-INTEROP-FIG-ASSET-001
+  reason: Internal FIG package. Preserve each split implementation with its same-revision public importer and exporter.
+  variants:
+  - blob: 8cc97ebb0a836e1cfe744c9f19c7bcffe36bfeb0
+    tree: 3975cc16ecf392bcedbc975653e0d799709fe5f2
+    workspace: 37bb0be295feb2ac87b596aada6d8d36c2a7bfd9
+    branches:
+    - codex/handshake-studio-assets
+  - blob: 8cc97ebb0a836e1cfe744c9f19c7bcffe36bfeb0
+    tree: 3975cc16ecf392bcedbc975653e0d799709fe5f2
+    workspace: adb414fed1f7ed4f1d162cdb86a71846543cf2a2
+    branches:
+    - lane/smb-audio-out-mix-1
+    - lane/smb-doc-export-1
+    - lane/smb-layout-pdf-host-1
+    - lane/smb-project-bin-1
+  - blob: 8cc97ebb0a836e1cfe744c9f19c7bcffe36bfeb0
+    tree: 3975cc16ecf392bcedbc975653e0d799709fe5f2
+    workspace: 991683a9ea74b1f4a8aa599d3d48bac9387dfe3b
+    branches:
+    - lane/smb-layout-composer-depth-1
+    - lane/smb-pr-entry-references-1
+    - lane/smb-pr-media-markers-1
+    - lane/smb-pr-media-markers-1-uncommitted
+    - lane/smb-pr-nudge-1
+    - lane/smb-pr-retime-output-1
+  - blob: 8cc97ebb0a836e1cfe744c9f19c7bcffe36bfeb0
+    tree: f853be07218ea6b71328fc45aa78fab02029f4b6
+    workspace: 9cf0ad01c6a93c0639b7d7a9d2278ab08be7075a
+    branches:
+    - lane/smb-lr-export-gui-1
+  - blob: 8cc97ebb0a836e1cfe744c9f19c7bcffe36bfeb0
+    tree: 3975cc16ecf392bcedbc975653e0d799709fe5f2
+    workspace: 22e7c99f1c8d4f8aa86739bc8e402791a68192da
+    branches:
+    - lane/smb-score-effects-6
+    - lane/smb-type-indent-spacing-1
+    - lane/smb-web-site-1
+- manifest: handshake-studio-assets/crates/hsk-studio-interop-fig-native/Cargo.toml
+  name: hsk-studio-interop-fig-native
+  version: 0.1.0
+  review_with: HSK-STUDIO-INTEROP-FIG-ASSET-001
+  reason: Internal FIG package. Preserve each split implementation with its same-revision public importer and exporter.
+  variants:
+  - blob: 677454421c0824c53a9e9828c93fa51d59cfc413
+    tree: 8a88e3541104a34a7de81696173ded33800bd403
+    workspace: 37bb0be295feb2ac87b596aada6d8d36c2a7bfd9
+    branches:
+    - codex/handshake-studio-assets
+  - blob: 677454421c0824c53a9e9828c93fa51d59cfc413
+    tree: 6a31ba29e9f230ed021cf8d7bf5f33a2cc85bcf2
+    workspace: adb414fed1f7ed4f1d162cdb86a71846543cf2a2
+    branches:
+    - lane/smb-audio-out-mix-1
+    - lane/smb-doc-export-1
+    - lane/smb-layout-pdf-host-1
+    - lane/smb-project-bin-1
+  - blob: 677454421c0824c53a9e9828c93fa51d59cfc413
+    tree: 6a31ba29e9f230ed021cf8d7bf5f33a2cc85bcf2
+    workspace: 991683a9ea74b1f4a8aa599d3d48bac9387dfe3b
+    branches:
+    - lane/smb-layout-composer-depth-1
+    - lane/smb-pr-entry-references-1
+    - lane/smb-pr-media-markers-1
+    - lane/smb-pr-media-markers-1-uncommitted
+    - lane/smb-pr-nudge-1
+    - lane/smb-pr-retime-output-1
+  - blob: 677454421c0824c53a9e9828c93fa51d59cfc413
+    tree: 16ec6b030fa228c20bba6e3af8ca12c0fd9658f5
+    workspace: 9cf0ad01c6a93c0639b7d7a9d2278ab08be7075a
+    branches:
+    - lane/smb-lr-export-gui-1
+  - blob: 677454421c0824c53a9e9828c93fa51d59cfc413
+    tree: 6a31ba29e9f230ed021cf8d7bf5f33a2cc85bcf2
+    workspace: 22e7c99f1c8d4f8aa86739bc8e402791a68192da
+    branches:
+    - lane/smb-score-effects-6
+    - lane/smb-type-indent-spacing-1
+    - lane/smb-web-site-1
+- manifest: handshake-studio-assets/crates/hsk-studio-native-host/Cargo.toml
+  name: hsk-studio-native-host
+  version: 0.1.0
+  review_with: HANDSHAKE-STUDIO-ASSETS-ASSET-001
+  reason: Studio workspace development host. Window, offscreen and document paths require separate host validation.
+  variants:
+  - blob: 0196ef9bf3225467c61b95373c9b68c36ae5b5be
+    tree: e2af00b6813da25db516b7f73f1f0a53e3f64388
+    workspace: 37bb0be295feb2ac87b596aada6d8d36c2a7bfd9
+    branches:
+    - codex/handshake-studio-assets
+  - blob: 18cacb138c5272820576d45459ac020ef9ef5f60
+    tree: 30b81ff76981ee59f5fc48210a8ddd3e4f51ac25
+    workspace: adb414fed1f7ed4f1d162cdb86a71846543cf2a2
+    branches:
+    - lane/smb-audio-out-mix-1
+    - lane/smb-doc-export-1
+    - lane/smb-layout-pdf-host-1
+    - lane/smb-project-bin-1
+  - blob: 0196ef9bf3225467c61b95373c9b68c36ae5b5be
+    tree: c0eff4ba907f32a7bb09c010ac3c4bdeb1349d5c
+    workspace: 22e7c99f1c8d4f8aa86739bc8e402791a68192da
+    branches:
+    - lane/smb-score-effects-6
+    - lane/smb-type-indent-spacing-1
+  - blob: 0196ef9bf3225467c61b95373c9b68c36ae5b5be
+    tree: 6ece779ffdca1e1846792eee9367cfd5d9cbc192
+    workspace: 22e7c99f1c8d4f8aa86739bc8e402791a68192da
+    branches:
+    - lane/smb-web-site-1
+- manifest: handshake-studio-assets/crates/hsk-studio-ps-core/Cargo.toml
+  name: hsk-studio-ps-core
+  version: 0.1.0
+  review_with: HSK-STUDIO-INTEROP-VECTOR-CORE-ASSET-001
+  reason: Vendored PostScript and EPS interpreter kit. Keep all seven components and their SOURCE_PROVENANCE.json
+    records together with the vector worker.
+  variants:
+  - blob: 7c48b5bf2996493c2d9f6e57ef2923ed109a28dc
+    tree: e9379cf4c2c27e9ccd192620f03b4252e52a3c69
+    workspace: 37bb0be295feb2ac87b596aada6d8d36c2a7bfd9
+    branches:
+    - codex/handshake-studio-assets
+  - blob: 7c48b5bf2996493c2d9f6e57ef2923ed109a28dc
+    tree: e9379cf4c2c27e9ccd192620f03b4252e52a3c69
+    workspace: adb414fed1f7ed4f1d162cdb86a71846543cf2a2
+    branches:
+    - lane/smb-audio-out-mix-1
+    - lane/smb-doc-export-1
+    - lane/smb-layout-pdf-host-1
+    - lane/smb-project-bin-1
+  - blob: 7c48b5bf2996493c2d9f6e57ef2923ed109a28dc
+    tree: e9379cf4c2c27e9ccd192620f03b4252e52a3c69
+    workspace: 991683a9ea74b1f4a8aa599d3d48bac9387dfe3b
+    branches:
+    - lane/smb-layout-composer-depth-1
+    - lane/smb-pr-entry-references-1
+    - lane/smb-pr-media-markers-1
+    - lane/smb-pr-media-markers-1-uncommitted
+    - lane/smb-pr-nudge-1
+    - lane/smb-pr-retime-output-1
+  - blob: 7c48b5bf2996493c2d9f6e57ef2923ed109a28dc
+    tree: e9379cf4c2c27e9ccd192620f03b4252e52a3c69
+    workspace: 9cf0ad01c6a93c0639b7d7a9d2278ab08be7075a
+    branches:
+    - lane/smb-lr-export-gui-1
+  - blob: 7c48b5bf2996493c2d9f6e57ef2923ed109a28dc
+    tree: e9379cf4c2c27e9ccd192620f03b4252e52a3c69
+    workspace: 22e7c99f1c8d4f8aa86739bc8e402791a68192da
+    branches:
+    - lane/smb-score-effects-6
+    - lane/smb-type-indent-spacing-1
+    - lane/smb-web-site-1
+- manifest: handshake-studio-assets/crates/hsk-studio-ps-engine/Cargo.toml
+  name: hsk-studio-ps-engine
+  version: 0.1.0
+  review_with: HSK-STUDIO-INTEROP-VECTOR-CORE-ASSET-001
+  reason: Vendored PostScript and EPS interpreter kit. Keep all seven components and their SOURCE_PROVENANCE.json
+    records together with the vector worker.
+  variants:
+  - blob: b68213112a479ef3816fd81e4dceda4e2f78f1ae
+    tree: e9e72c86974ccd05eba0baa9148e9adea95aae18
+    workspace: 37bb0be295feb2ac87b596aada6d8d36c2a7bfd9
+    branches:
+    - codex/handshake-studio-assets
+  - blob: b68213112a479ef3816fd81e4dceda4e2f78f1ae
+    tree: e9e72c86974ccd05eba0baa9148e9adea95aae18
+    workspace: adb414fed1f7ed4f1d162cdb86a71846543cf2a2
+    branches:
+    - lane/smb-audio-out-mix-1
+    - lane/smb-doc-export-1
+    - lane/smb-layout-pdf-host-1
+    - lane/smb-project-bin-1
+  - blob: b68213112a479ef3816fd81e4dceda4e2f78f1ae
+    tree: e9e72c86974ccd05eba0baa9148e9adea95aae18
+    workspace: 991683a9ea74b1f4a8aa599d3d48bac9387dfe3b
+    branches:
+    - lane/smb-layout-composer-depth-1
+    - lane/smb-pr-entry-references-1
+    - lane/smb-pr-media-markers-1
+    - lane/smb-pr-media-markers-1-uncommitted
+    - lane/smb-pr-nudge-1
+    - lane/smb-pr-retime-output-1
+  - blob: b68213112a479ef3816fd81e4dceda4e2f78f1ae
+    tree: e9e72c86974ccd05eba0baa9148e9adea95aae18
+    workspace: 9cf0ad01c6a93c0639b7d7a9d2278ab08be7075a
+    branches:
+    - lane/smb-lr-export-gui-1
+  - blob: b68213112a479ef3816fd81e4dceda4e2f78f1ae
+    tree: e9e72c86974ccd05eba0baa9148e9adea95aae18
+    workspace: 22e7c99f1c8d4f8aa86739bc8e402791a68192da
+    branches:
+    - lane/smb-score-effects-6
+    - lane/smb-type-indent-spacing-1
+    - lane/smb-web-site-1
+- manifest: handshake-studio-assets/crates/hsk-studio-ps-fonts/Cargo.toml
+  name: hsk-studio-ps-fonts
+  version: 0.1.0
+  review_with: HSK-STUDIO-INTEROP-VECTOR-CORE-ASSET-001
+  reason: Vendored PostScript and EPS interpreter kit. Keep all seven components and their SOURCE_PROVENANCE.json
+    records together with the vector worker.
+  variants:
+  - blob: 1b46d16f35c741b86abe87376b46b8513233ffda
+    tree: b0cce067018db219f13706f3ebd0e65251a424ee
+    workspace: 37bb0be295feb2ac87b596aada6d8d36c2a7bfd9
+    branches:
+    - codex/handshake-studio-assets
+  - blob: 1b46d16f35c741b86abe87376b46b8513233ffda
+    tree: b0cce067018db219f13706f3ebd0e65251a424ee
+    workspace: adb414fed1f7ed4f1d162cdb86a71846543cf2a2
+    branches:
+    - lane/smb-audio-out-mix-1
+    - lane/smb-doc-export-1
+    - lane/smb-layout-pdf-host-1
+    - lane/smb-project-bin-1
+  - blob: 1b46d16f35c741b86abe87376b46b8513233ffda
+    tree: b0cce067018db219f13706f3ebd0e65251a424ee
+    workspace: 991683a9ea74b1f4a8aa599d3d48bac9387dfe3b
+    branches:
+    - lane/smb-layout-composer-depth-1
+    - lane/smb-pr-entry-references-1
+    - lane/smb-pr-media-markers-1
+    - lane/smb-pr-media-markers-1-uncommitted
+    - lane/smb-pr-nudge-1
+    - lane/smb-pr-retime-output-1
+  - blob: 1b46d16f35c741b86abe87376b46b8513233ffda
+    tree: b0cce067018db219f13706f3ebd0e65251a424ee
+    workspace: 9cf0ad01c6a93c0639b7d7a9d2278ab08be7075a
+    branches:
+    - lane/smb-lr-export-gui-1
+  - blob: 1b46d16f35c741b86abe87376b46b8513233ffda
+    tree: b0cce067018db219f13706f3ebd0e65251a424ee
+    workspace: 22e7c99f1c8d4f8aa86739bc8e402791a68192da
+    branches:
+    - lane/smb-score-effects-6
+    - lane/smb-type-indent-spacing-1
+    - lane/smb-web-site-1
+- manifest: handshake-studio-assets/crates/hsk-studio-ps-graphics/Cargo.toml
+  name: hsk-studio-ps-graphics
+  version: 0.1.0
+  review_with: HSK-STUDIO-INTEROP-VECTOR-CORE-ASSET-001
+  reason: Vendored PostScript and EPS interpreter kit. Keep all seven components and their SOURCE_PROVENANCE.json
+    records together with the vector worker.
+  variants:
+  - blob: 5e49141a0dd554b4f1659b73da53f78b3d3b5083
+    tree: eaa7c08c59c343118eb5fba6d25eaa0b3f41ba2b
+    workspace: 37bb0be295feb2ac87b596aada6d8d36c2a7bfd9
+    branches:
+    - codex/handshake-studio-assets
+  - blob: 5e49141a0dd554b4f1659b73da53f78b3d3b5083
+    tree: eaa7c08c59c343118eb5fba6d25eaa0b3f41ba2b
+    workspace: adb414fed1f7ed4f1d162cdb86a71846543cf2a2
+    branches:
+    - lane/smb-audio-out-mix-1
+    - lane/smb-doc-export-1
+    - lane/smb-layout-pdf-host-1
+    - lane/smb-project-bin-1
+  - blob: 5e49141a0dd554b4f1659b73da53f78b3d3b5083
+    tree: eaa7c08c59c343118eb5fba6d25eaa0b3f41ba2b
+    workspace: 991683a9ea74b1f4a8aa599d3d48bac9387dfe3b
+    branches:
+    - lane/smb-layout-composer-depth-1
+    - lane/smb-pr-entry-references-1
+    - lane/smb-pr-media-markers-1
+    - lane/smb-pr-media-markers-1-uncommitted
+    - lane/smb-pr-nudge-1
+    - lane/smb-pr-retime-output-1
+  - blob: 5e49141a0dd554b4f1659b73da53f78b3d3b5083
+    tree: eaa7c08c59c343118eb5fba6d25eaa0b3f41ba2b
+    workspace: 9cf0ad01c6a93c0639b7d7a9d2278ab08be7075a
+    branches:
+    - lane/smb-lr-export-gui-1
+  - blob: 5e49141a0dd554b4f1659b73da53f78b3d3b5083
+    tree: eaa7c08c59c343118eb5fba6d25eaa0b3f41ba2b
+    workspace: 22e7c99f1c8d4f8aa86739bc8e402791a68192da
+    branches:
+    - lane/smb-score-effects-6
+    - lane/smb-type-indent-spacing-1
+    - lane/smb-web-site-1
+- manifest: handshake-studio-assets/crates/hsk-studio-ps-ops/Cargo.toml
+  name: hsk-studio-ps-ops
+  version: 0.1.0
+  review_with: HSK-STUDIO-INTEROP-VECTOR-CORE-ASSET-001
+  reason: Vendored PostScript and EPS interpreter kit. Keep all seven components and their SOURCE_PROVENANCE.json
+    records together with the vector worker.
+  variants:
+  - blob: 905eda2d690690a643239aebfbff5ff3bcf6aa5a
+    tree: 231edef7870e66016ab68981b948a289488e8176
+    workspace: 37bb0be295feb2ac87b596aada6d8d36c2a7bfd9
+    branches:
+    - codex/handshake-studio-assets
+  - blob: 905eda2d690690a643239aebfbff5ff3bcf6aa5a
+    tree: 231edef7870e66016ab68981b948a289488e8176
+    workspace: adb414fed1f7ed4f1d162cdb86a71846543cf2a2
+    branches:
+    - lane/smb-audio-out-mix-1
+    - lane/smb-doc-export-1
+    - lane/smb-layout-pdf-host-1
+    - lane/smb-project-bin-1
+  - blob: 905eda2d690690a643239aebfbff5ff3bcf6aa5a
+    tree: 231edef7870e66016ab68981b948a289488e8176
+    workspace: 991683a9ea74b1f4a8aa599d3d48bac9387dfe3b
+    branches:
+    - lane/smb-layout-composer-depth-1
+    - lane/smb-pr-entry-references-1
+    - lane/smb-pr-media-markers-1
+    - lane/smb-pr-media-markers-1-uncommitted
+    - lane/smb-pr-nudge-1
+    - lane/smb-pr-retime-output-1
+  - blob: 905eda2d690690a643239aebfbff5ff3bcf6aa5a
+    tree: 231edef7870e66016ab68981b948a289488e8176
+    workspace: 9cf0ad01c6a93c0639b7d7a9d2278ab08be7075a
+    branches:
+    - lane/smb-lr-export-gui-1
+  - blob: 905eda2d690690a643239aebfbff5ff3bcf6aa5a
+    tree: 231edef7870e66016ab68981b948a289488e8176
+    workspace: 22e7c99f1c8d4f8aa86739bc8e402791a68192da
+    branches:
+    - lane/smb-score-effects-6
+    - lane/smb-type-indent-spacing-1
+    - lane/smb-web-site-1
+- manifest: handshake-studio-assets/crates/hsk-studio-ps-pdf/Cargo.toml
+  name: hsk-studio-ps-pdf
+  version: 0.1.0
+  review_with: HSK-STUDIO-INTEROP-VECTOR-CORE-ASSET-001
+  reason: Vendored PostScript and EPS interpreter kit. Keep all seven components and their SOURCE_PROVENANCE.json
+    records together with the vector worker.
+  variants:
+  - blob: 321d0a6f493de00d6aee604a2b6c48f44e31ec06
+    tree: 90774046fc1576995530ad24f56eb5aa59a97d04
+    workspace: 37bb0be295feb2ac87b596aada6d8d36c2a7bfd9
+    branches:
+    - codex/handshake-studio-assets
+  - blob: 321d0a6f493de00d6aee604a2b6c48f44e31ec06
+    tree: 90774046fc1576995530ad24f56eb5aa59a97d04
+    workspace: adb414fed1f7ed4f1d162cdb86a71846543cf2a2
+    branches:
+    - lane/smb-audio-out-mix-1
+    - lane/smb-doc-export-1
+    - lane/smb-layout-pdf-host-1
+    - lane/smb-project-bin-1
+  - blob: 321d0a6f493de00d6aee604a2b6c48f44e31ec06
+    tree: 90774046fc1576995530ad24f56eb5aa59a97d04
+    workspace: 991683a9ea74b1f4a8aa599d3d48bac9387dfe3b
+    branches:
+    - lane/smb-layout-composer-depth-1
+    - lane/smb-pr-entry-references-1
+    - lane/smb-pr-media-markers-1
+    - lane/smb-pr-media-markers-1-uncommitted
+    - lane/smb-pr-nudge-1
+    - lane/smb-pr-retime-output-1
+  - blob: 321d0a6f493de00d6aee604a2b6c48f44e31ec06
+    tree: 90774046fc1576995530ad24f56eb5aa59a97d04
+    workspace: 9cf0ad01c6a93c0639b7d7a9d2278ab08be7075a
+    branches:
+    - lane/smb-lr-export-gui-1
+  - blob: 321d0a6f493de00d6aee604a2b6c48f44e31ec06
+    tree: 90774046fc1576995530ad24f56eb5aa59a97d04
+    workspace: 22e7c99f1c8d4f8aa86739bc8e402791a68192da
+    branches:
+    - lane/smb-score-effects-6
+    - lane/smb-type-indent-spacing-1
+    - lane/smb-web-site-1
+- manifest: handshake-studio-assets/crates/hsk-studio-ps/Cargo.toml
+  name: hsk-studio-ps
+  version: 0.1.0
+  review_with: HSK-STUDIO-INTEROP-VECTOR-CORE-ASSET-001
+  reason: Vendored PostScript and EPS interpreter kit. Keep all seven components and their SOURCE_PROVENANCE.json
+    records together with the vector worker.
+  variants:
+  - blob: 2bf03be3b1434034646c6b08759d4aacfbb3f412
+    tree: 6411e99b6cc66eb0151f3d909203665875209a9d
+    workspace: 37bb0be295feb2ac87b596aada6d8d36c2a7bfd9
+    branches:
+    - codex/handshake-studio-assets
+  - blob: 2bf03be3b1434034646c6b08759d4aacfbb3f412
+    tree: 6411e99b6cc66eb0151f3d909203665875209a9d
+    workspace: adb414fed1f7ed4f1d162cdb86a71846543cf2a2
+    branches:
+    - lane/smb-audio-out-mix-1
+    - lane/smb-doc-export-1
+    - lane/smb-layout-pdf-host-1
+    - lane/smb-project-bin-1
+  - blob: 2bf03be3b1434034646c6b08759d4aacfbb3f412
+    tree: 6411e99b6cc66eb0151f3d909203665875209a9d
+    workspace: 991683a9ea74b1f4a8aa599d3d48bac9387dfe3b
+    branches:
+    - lane/smb-layout-composer-depth-1
+    - lane/smb-pr-entry-references-1
+    - lane/smb-pr-media-markers-1
+    - lane/smb-pr-media-markers-1-uncommitted
+    - lane/smb-pr-nudge-1
+    - lane/smb-pr-retime-output-1
+  - blob: 2bf03be3b1434034646c6b08759d4aacfbb3f412
+    tree: 6411e99b6cc66eb0151f3d909203665875209a9d
+    workspace: 9cf0ad01c6a93c0639b7d7a9d2278ab08be7075a
+    branches:
+    - lane/smb-lr-export-gui-1
+  - blob: 2bf03be3b1434034646c6b08759d4aacfbb3f412
+    tree: 6411e99b6cc66eb0151f3d909203665875209a9d
+    workspace: 22e7c99f1c8d4f8aa86739bc8e402791a68192da
+    branches:
+    - lane/smb-score-effects-6
+    - lane/smb-type-indent-spacing-1
+    - lane/smb-web-site-1
+- manifest: handshake-studio-assets/crates/hsk-studio-ui-text/Cargo.toml
+  name: hsk-studio-ui-text
+  version: 0.1.0
+  review_with: KUMIHIMO-ASSET-001
+  reason: Studio text adapter. Compare dependency pins and font fixtures against the indexed adapter.
+  variants:
+  - blob: ea43f9241b5651ef58db4b9e4ef568c5296d1c96
+    tree: 5c9e44e272d901459cc9709e4ae2a6b37a4d224e
+    workspace: null
+    branches:
+    - codex/handshake-studio-assets
+    - lane/smb-score-effects-6
+    - lane/smb-type-indent-spacing-1
+    - lane/smb-web-site-1
+- manifest: handshake-studio-assets/crates/hsk-studio-vulkan/Cargo.toml
+  name: hsk-studio-vulkan
+  version: 0.1.0
+  review_with: KUMIHIMO-ASSET-001
+  reason: Studio renderer variants. Retain host integration and staging changes separately from the indexed renderer.
+  variants:
+  - blob: f74d49d4aaf7c4e455f119abb28ecae0dd82c102
+    tree: 6507b52023e467b855194a02ac873ee1f031f078
+    workspace: 37bb0be295feb2ac87b596aada6d8d36c2a7bfd9
+    branches:
+    - codex/handshake-studio-assets
+  - blob: 12e9eb97fdf721ee41229a7d567d580999174fb2
+    tree: e0cf0d7ffdcebfc3dd8e07e7b8e56cfa781115a6
+    workspace: adb414fed1f7ed4f1d162cdb86a71846543cf2a2
+    branches:
+    - lane/smb-audio-out-mix-1
+    - lane/smb-doc-export-1
+    - lane/smb-layout-pdf-host-1
+    - lane/smb-project-bin-1
+  - blob: f74d49d4aaf7c4e455f119abb28ecae0dd82c102
+    tree: 98e3f59797947765d80dc859388b43109933580d
+    workspace: 22e7c99f1c8d4f8aa86739bc8e402791a68192da
+    branches:
+    - lane/smb-score-effects-6
+    - lane/smb-type-indent-spacing-1
+  - blob: 12e9eb97fdf721ee41229a7d567d580999174fb2
+    tree: 1a9d6e7b2649db36c414c9fbb94d081ed4751a5e
+    workspace: 22e7c99f1c8d4f8aa86739bc8e402791a68192da
+    branches:
+    - lane/smb-web-site-1
+- manifest: handshake-studio-assets/crates/hsk-studio-vulkan/spv-build/Cargo.toml
+  name: spv-build
+  version: 0.1.0
+  review_with: KUMIHIMO-ASSET-001
+  reason: Offline shader compiler. Preserve independent manifest, lock and shader evidence outside the product build.
+  variants:
+  - blob: 49500aff540a9be09e507a260091040418def8c4
+    tree: 0d559ca3512a82897fe867bea829702f8dafdc3b
+    workspace: null
+    branches:
+    - codex/handshake-studio-assets
+    - lane/smb-score-effects-6
+    - lane/smb-type-indent-spacing-1
+- manifest: handshake-studio-assets/crates/hsk-studio-web-assets/Cargo.toml
+  name: hsk-studio-web-assets
+  version: 0.1.0
+  review_with: HSK-STUDIO-WEB-ASSET-001
+  reason: Internal Web package. Retain the parser and asset references with the public Web package at the same revision.
+  variants:
+  - blob: a9f9b0f2e521fbb09f1c458c770d4d29afa6f1f0
+    tree: b84915c747291e743844c9af9c42aac16cf64549
+    workspace: 37bb0be295feb2ac87b596aada6d8d36c2a7bfd9
+    branches:
+    - codex/handshake-studio-assets
+  - blob: a9f9b0f2e521fbb09f1c458c770d4d29afa6f1f0
+    tree: b84915c747291e743844c9af9c42aac16cf64549
+    workspace: adb414fed1f7ed4f1d162cdb86a71846543cf2a2
+    branches:
+    - lane/smb-audio-out-mix-1
+    - lane/smb-doc-export-1
+    - lane/smb-layout-pdf-host-1
+    - lane/smb-project-bin-1
+  - blob: a9f9b0f2e521fbb09f1c458c770d4d29afa6f1f0
+    tree: b84915c747291e743844c9af9c42aac16cf64549
+    workspace: 991683a9ea74b1f4a8aa599d3d48bac9387dfe3b
+    branches:
+    - lane/smb-layout-composer-depth-1
+    - lane/smb-pr-entry-references-1
+    - lane/smb-pr-media-markers-1
+    - lane/smb-pr-media-markers-1-uncommitted
+    - lane/smb-pr-nudge-1
+    - lane/smb-pr-retime-output-1
+  - blob: a9f9b0f2e521fbb09f1c458c770d4d29afa6f1f0
+    tree: b84915c747291e743844c9af9c42aac16cf64549
+    workspace: 9cf0ad01c6a93c0639b7d7a9d2278ab08be7075a
+    branches:
+    - lane/smb-lr-export-gui-1
+  - blob: a9f9b0f2e521fbb09f1c458c770d4d29afa6f1f0
+    tree: b84915c747291e743844c9af9c42aac16cf64549
+    workspace: 22e7c99f1c8d4f8aa86739bc8e402791a68192da
+    branches:
+    - lane/smb-score-effects-6
+    - lane/smb-type-indent-spacing-1
+    - lane/smb-web-site-1
+- manifest: handshake-studio-assets/crates/hsk-studio-web-core/Cargo.toml
+  name: hsk-studio-web-core
+  version: 0.1.0
+  review_with: HSK-STUDIO-WEB-ASSET-001
+  reason: Internal Web package. Retain the parser and asset references with the public Web package at the same revision.
+  variants:
+  - blob: e3752988ec7366a540c6dcb030e0cd880a910a96
+    tree: 2ade02434dcc08f3c4bfda3c8009b78e760784ac
+    workspace: 37bb0be295feb2ac87b596aada6d8d36c2a7bfd9
+    branches:
+    - codex/handshake-studio-assets
+  - blob: e3752988ec7366a540c6dcb030e0cd880a910a96
+    tree: 6d07755c85323f71e40038b320d89ba8a9b255ec
+    workspace: adb414fed1f7ed4f1d162cdb86a71846543cf2a2
+    branches:
+    - lane/smb-audio-out-mix-1
+    - lane/smb-doc-export-1
+    - lane/smb-layout-pdf-host-1
+    - lane/smb-project-bin-1
+  - blob: e3752988ec7366a540c6dcb030e0cd880a910a96
+    tree: 6d07755c85323f71e40038b320d89ba8a9b255ec
+    workspace: 991683a9ea74b1f4a8aa599d3d48bac9387dfe3b
+    branches:
+    - lane/smb-layout-composer-depth-1
+    - lane/smb-pr-entry-references-1
+    - lane/smb-pr-media-markers-1
+    - lane/smb-pr-media-markers-1-uncommitted
+    - lane/smb-pr-nudge-1
+    - lane/smb-pr-retime-output-1
+  - blob: e3752988ec7366a540c6dcb030e0cd880a910a96
+    tree: 6d07755c85323f71e40038b320d89ba8a9b255ec
+    workspace: 9cf0ad01c6a93c0639b7d7a9d2278ab08be7075a
+    branches:
+    - lane/smb-lr-export-gui-1
+  - blob: e3752988ec7366a540c6dcb030e0cd880a910a96
+    tree: 6d07755c85323f71e40038b320d89ba8a9b255ec
+    workspace: 22e7c99f1c8d4f8aa86739bc8e402791a68192da
+    branches:
+    - lane/smb-score-effects-6
+    - lane/smb-type-indent-spacing-1
+    - lane/smb-web-site-1
+- manifest: handshake-studio-assets/crates/kumihimo-ui/Cargo.toml
+  name: kumihimo-ui
+  version: 0.1.0
+  review_with: KUMIHIMO-ASSET-001
+  reason: Studio control variants. Verify gesture, focus and icon behavior before reuse.
+  variants:
+  - blob: 15f99204531ef6f87ea9091ed22506f259f7d3e5
+    tree: fea376700079c82f6a77126f6b6aee17a0011bc6
+    workspace: null
+    branches:
+    - codex/handshake-studio-assets
+  - blob: 15f99204531ef6f87ea9091ed22506f259f7d3e5
+    tree: a4f14182db3f1f4c6e7c6a33eff9a8e2c5467f32
+    workspace: null
+    branches:
+    - lane/smb-audio-out-mix-1
+    - lane/smb-doc-export-1
+    - lane/smb-layout-pdf-host-1
+    - lane/smb-project-bin-1
+  - blob: 15f99204531ef6f87ea9091ed22506f259f7d3e5
+    tree: 18648a3dc6b6aaad6c759b88951c35f1e02d4cda
+    workspace: null
+    branches:
+    - lane/smb-score-effects-6
+    - lane/smb-type-indent-spacing-1
+    - lane/smb-web-site-1

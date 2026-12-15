@@ -6,6 +6,7 @@ Checks never merge, stage, commit, push, or overwrite installed skills.
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import tomllib
@@ -46,13 +47,18 @@ class Tree:
     def __init__(self, root, ref=None):
         self.root, self.ref = root, ref
         self.contents = {}
+        self.directories = {}
+        self.inherited = {}
         if ref:
-            listing = git(root, "ls-tree", "-r", "-z", ref).split(b"\0")
+            listing = git(root, "ls-tree", "-r", "-t", "-z", ref).split(b"\0")
             self.objects = {}
             for row in filter(None, listing):
                 meta, path = row.split(b"\t", 1)
                 mode, kind, oid = meta.decode().split()
-                self.objects[path.decode()] = (mode, kind, oid)
+                if kind == "tree":
+                    self.directories[path.decode()] = oid
+                else:
+                    self.objects[path.decode()] = (mode, kind, oid)
             self.files = set(self.objects)
         else:
             self.objects = {}
@@ -89,6 +95,8 @@ class Tree:
                     if candidate in self.files:
                         workspace = tomllib.loads(self.read(candidate).decode("utf-8-sig")).get("workspace", {})
                         if "package" in workspace:
+                            if self.ref:
+                                self.inherited[path] = self.objects[candidate][2]
                             break
                 version = workspace.get("package", {}).get("version")
             dependencies = {}
@@ -173,6 +181,65 @@ def refresh(root):
     snapshot.write_bytes(projection(encoded))
 
 
+def retained_variants(index):
+    assets = {entry["id"] for entry in index["assets"]}
+    manifests = {p["manifest"] for entry in index["assets"] for p in entry.get("packages", [])}
+    result = {}
+    for record in index.get("retained_packages", []):
+        path = record["manifest"]
+        if (relative(path).name not in MANIFESTS or path in manifests or excluded(path, index)
+                or record["review_with"] not in assets or not record["variants"]
+                or not all(isinstance(record[k], str) and record[k].strip() for k in ("name", "version", "reason"))):
+            raise ValueError(f"invalid retained package: {path}")
+        manifests.add(path)
+        for variant in record["variants"]:
+            branches = variant["branches"]
+            hashes = [variant["tree"], variant["blob"]]
+            if variant["workspace"] is not None:
+                hashes.append(variant["workspace"])
+            if (not isinstance(branches, list) or not branches or
+                    any(not re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", oid) for oid in hashes)):
+                raise ValueError(f"invalid retained source: {path}")
+            for branch in branches:
+                if (not isinstance(branch, str) or not branch.strip() or branch == index["repository"]["branch"]
+                        or (branch, path) in result):
+                    raise ValueError(f"invalid retained branch: {branch} {path}")
+                result[branch, path] = (record, variant)
+    return result
+
+
+def origin_heads(root):
+    rows = git(root, "for-each-ref", "--format=%(objectname) %(refname:strip=3)", "refs/remotes/origin/")
+    return {name: rev for rev, name in (line.split(" ", 1) for line in rows.decode().splitlines()) if name != "HEAD"}
+
+
+def inspect_branches(root, index, revisions, finding):
+    known = {p["manifest"] for a in index["assets"] for p in a.get("packages", [])}
+    expected = retained_variants(index)
+    retained = []
+    for branch, revision in revisions.items():
+        ref = "refs/remotes/origin/" + branch
+        source = Tree(root, revision)
+        for path, package in packages(source, index).items():
+            if index.get("legacy_source_paths", {}).get(path, path) in known:
+                continue
+            match = expected.pop((branch, path), None)
+            if match:
+                record, variant = match
+                folder = str(PurePosixPath(path).parent)
+                actual = dict(blob=source.objects[path][2], tree=source.directories.get(folder),
+                              workspace=source.inherited.get(path))
+                if (all(package[key] == record[key] for key in ("name", "version"))
+                        and all(variant[key] == value for key, value in actual.items())):
+                    retained.append(dict(branch=branch, commit=revision, manifest=path, name=package["name"],
+                                         version=package["version"], review_with=record["review_with"], **actual))
+                    continue
+            finding("UNINDEXED_ORIGIN_PACKAGE", ref, path)
+    for branch, path in sorted(expected):
+        finding("RETAINED_PACKAGE_MISSING", "refs/remotes/origin/" + branch, path)
+    return retained
+
+
 def check(root, index=None, tree=None):
     tree = tree or Tree(root)
     index = index or yaml.safe_load(tree.read(INDEX))
@@ -180,6 +247,10 @@ def check(root, index=None, tree=None):
     seen_ids, seen_paths, owned, entries = set(), set(), {}, index.get("assets", [])
     cache = {"local": tree}
     actual_packages = packages(tree, index)
+    try:
+        retained_variants(index)
+    except (ValueError, KeyError, TypeError) as exc:
+        errors.append(str(exc))
     if index.get("coverage") != "complete":
         errors.append("catalog coverage is not complete")
     if index.get("schema") != "assets.index.v1":
@@ -283,8 +354,9 @@ def parity(root, skill_dirs):
     if default != branch:
         finding("ORIGIN_DEFAULT_BRANCH_DRIFT", branch, f"GitHub default branch is {default}; reconcile catalog authority")
     ref = "refs/remotes/origin/" + branch
-    remote = Tree(root, ref)
-    sha = git(root, "rev-parse", ref).decode().strip()
+    source_revisions = origin_heads(root)
+    sha = source_revisions[branch]
+    remote = Tree(root, sha)
     try:
         for error in check(root, tree=remote):
             finding("ORIGIN_CATALOG_DRIFT", sha, error)
@@ -304,19 +376,10 @@ def parity(root, skill_dirs):
         elif path in changed:
             finding("CONTENT_DRIFT", path, "working tree differs from freshly fetched origin source")
     # All branch manifests are discovery inputs, including assets never merged to the default branch.
-    known = {p["manifest"] for a in index["assets"] for p in a.get("packages", [])}
-    refs = git(root, "for-each-ref", "--format=%(refname)", "refs/remotes/origin/").decode().splitlines()
-    for candidate in refs:
-        if candidate.endswith("/HEAD"):
-            continue
-        candidate_tree = Tree(root, candidate)
-        for path in packages(candidate_tree, index):
-            relocated = index.get("legacy_source_paths", {}).get(path, path)
-            if relocated not in known:
-                finding("UNINDEXED_ORIGIN_PACKAGE", candidate, path)
+    retained = inspect_branches(root, index, source_revisions, finding)
     for entry in index["assets"]:
         entry_branch = entry.get("source_branch", branch)
-        source = Tree(root, "refs/remotes/origin/" + entry_branch)
+        source = remote if entry_branch == branch else Tree(root, source_revisions[entry_branch])
         for package in entry.get("packages", []):
             try:
                 actual = source.package(package["manifest"])
@@ -336,12 +399,11 @@ def parity(root, skill_dirs):
                     name = path.relative_to(directory).as_posix()
                     if name not in expected_files:
                         finding("SKILL_EXTRA_FILE", path, "not present in the repository-owned skill")
-    source_revisions = {name.removeprefix("refs/remotes/origin/"):
-                        git(root, "rev-parse", name).decode().strip() for name in refs
-                        if not name.endswith("/HEAD")}
+    if source_revisions != origin_heads(root):
+        raise ValueError("Origin references changed during parity. Repeat with fresh sources.")
     return {"status": "IN_SYNC" if not findings else "DRIFT", "origin_revision": sha,
             "source_branch": branch, "checked_skill_directories": [str(p) for p in skill_dirs],
-            "origin_branch_revisions": source_revisions, "findings": findings}
+            "origin_branch_revisions": source_revisions, "retained_packages": retained, "findings": findings}
 
 
 def main():
