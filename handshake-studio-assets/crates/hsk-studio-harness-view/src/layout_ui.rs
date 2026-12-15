@@ -1527,8 +1527,8 @@ fn known(v: Option<f64>) -> Value {
 
 impl LayoutEditor {
     /// The effective character attributes over `[start, end)` of `story` (STU-TYP-112 segment projection,
-    /// STU-TYP-222 mixed protocol; `start == end` reads the insertion point, the attributes of the byte at
-    /// it, or of the last byte at the story's end): `segments` (each contiguous run of one effective record:
+    /// STU-TYP-222 mixed protocol). A caret reads the current paragraph and the preceding character's
+    /// formatting, like typing. At byte zero only the first styles apply. `segments` (each contiguous run of one effective record:
     /// bytes, attributes, defaulted fields, applied language), per field the one value or
     /// `{"mixed": true, "values": [{"value", "extents"}]}`, `defaulted` the same per field, the legacy
     /// boolean projections of the feature map (STU-TYP-174, Type's mapping), and the parameter rows,
@@ -1571,7 +1571,7 @@ impl LayoutEditor {
         for (a, b) in windows {
             // Typing extends the preceding run. At byte zero the first styles apply but local overrides shift right.
             let probe = if a == b { a.saturating_sub(1) } else { a };
-            let paragraph = st.paragraphs.get(st.paragraphs.partition_point(|p| p.end <= probe)).filter(|p| p.start <= probe).or_else(|| st.paragraphs.last().filter(|p| p.start <= probe));
+            let paragraph = st.paragraphs.get(st.paragraphs.partition_point(|p| p.end <= a)).filter(|p| p.start <= a).or_else(|| st.paragraphs.last().filter(|p| p.start <= a));
             let range = st.character_ranges.get(st.character_ranges.partition_point(|r| r.end <= probe)).filter(|r| r.start <= probe);
             let paragraph_style = paragraph.and_then(|p| p.style_ref.as_deref());
             let character_style = range.and_then(|r| r.style_ref.as_deref());

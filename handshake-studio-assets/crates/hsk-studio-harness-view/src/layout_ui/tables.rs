@@ -15,7 +15,8 @@
 use super::{LayoutDoc, LayoutEdit, LayoutEditor, LayoutRecords, LayoutUiError, len, mint, preview_paragraphs, story_text, widget};
 use hsk_studio_accord::CancellationToken;
 use hsk_studio_folio::{
-    LayoutEdges, StoryContent, StoryParagraph, StoryRange, StudioByteRange, StudioCellEdges, StudioEdgePriorities, StudioTable,
+    LayoutEdges, MAX_CHARACTER_OVERRIDES, StoryContent, StoryParagraph, StoryRange, StudioByteRange, StudioCellEdges,
+    StudioCharacterOverride, StudioEdgePriorities, StudioTable,
     StudioTableCell, StudioTableRow, StudioTextStory, TableRowType, TableStartRow, Unresolved, VerticalJustification,
     validate_longdoc_records,
 };
@@ -72,6 +73,14 @@ pub(crate) struct TablesUi {
 /// Dense working copy of a table's cells with their texts.
 struct Draft {
     cells: Vec<(StudioTableCell, String)>,
+    merged: Option<MergedContent>,
+}
+
+/// Original ranges in join order, each paired with its byte offset in the merged cell.
+struct MergedContent {
+    row: u32,
+    column: u32,
+    parts: Vec<(StudioByteRange, u64)>,
 }
 
 fn new_cell(row: u32, column: u32) -> StudioTableCell {
@@ -97,6 +106,7 @@ fn new_row(row_type: TableRowType) -> StudioTableRow {
 fn draft(d: &LayoutDoc, t: &StudioTable) -> Draft {
     let text = t.cell_story_id.as_deref().and_then(|id| d.stories.iter().find(|s| s.story_id == id)).map(story_text).unwrap_or_default();
     Draft {
+        merged: None,
         cells: t
             .cells
             .iter()
@@ -111,38 +121,57 @@ fn draft(d: &LayoutDoc, t: &StudioTable) -> Draft {
     }
 }
 
-/// Move local formatting with surviving cells. Only a run wholly backed by unchanged bytes
-/// can be kept as one override. A replacement must never inherit a neighbouring cell's bytes.
-fn remap_overrides(d: &mut LayoutDoc, id: &str, dr: &Draft, ranges: &[Option<(u64, u64)>], total: u64) {
-    if !d.styles.character_overrides.iter().any(|o| o.text_id == id) {
-        return;
+/// Intersect the original local overrides with each surviving piece, visiting pieces in
+/// destination order. One override may cross changed cells or span nonadjacent merged pieces.
+fn remap_overrides(d: &mut LayoutDoc, id: &str, dr: &Draft, ranges: &[Option<(u64, u64)>], total: u64) -> Result<(), LayoutUiError> {
+    let records = &mut d.styles.character_overrides;
+    if records.len() > MAX_CHARACTER_OVERRIDES {
+        return Err(LayoutUiError::Folio("folio_budget_exceeded", "character_overrides".into()));
     }
-    let mut kept: Vec<(u64, u64, u64)> = Vec::new();
+    let mut source: Vec<_> = records.iter().filter(|o| o.text_id == id).collect();
+    if source.is_empty() {
+        return Ok(());
+    }
+    source.sort_unstable_by_key(|o| o.start);
+    let room = MAX_CHARACTER_OVERRIDES.saturating_sub(records.len().saturating_sub(source.len()));
+    let mut moved: Vec<StudioCharacterOverride> = Vec::new();
+    let mut preserve = |old: StudioByteRange, to: u64, limit: u64| -> Result<(), LayoutUiError> {
+        let until = old.end.min(old.start.saturating_add(limit.saturating_sub(to)));
+        let first = source.partition_point(|o| o.end <= old.start);
+        for &o in source.iter().skip(first).take_while(|o| o.start < until) {
+            let start = to.saturating_add(o.start.saturating_sub(old.start));
+            let end = to.saturating_add(o.end.min(until).saturating_sub(old.start));
+            if start >= end {
+                continue;
+            }
+            if let Some(last) = moved.last_mut()
+                && last.end == start && last.attributes == o.attributes
+            {
+                last.end = end;
+                continue;
+            }
+            if moved.len() >= room {
+                return Err(LayoutUiError::Folio("folio_budget_exceeded", "character_overrides".into()));
+            }
+            moved.push(StudioCharacterOverride { start, end, ..o.clone() });
+        }
+        Ok(())
+    };
     for ((cell, _), range) in dr.cells.iter().zip(ranges) {
-        let (Some(old), Some((start, end))) = (cell.content, *range) else { continue };
-        let len = old.end.saturating_sub(old.start).min(end.min(total).saturating_sub(start));
-        if let Some((from, until, to)) = kept.last_mut()
-            && *until == old.start && to.saturating_add(until.saturating_sub(*from)) == start
-        {
-            *until = until.saturating_add(len);
-        } else {
-            kept.push((old.start, old.start.saturating_add(len), start));
+        let Some((start, end)) = *range else { continue };
+        let limit = end.min(total);
+        if let Some(join) = dr.merged.as_ref().filter(|m| (m.row, m.column) == (cell.row, cell.column)) {
+            for &(old, offset) in &join.parts {
+                preserve(old, start.saturating_add(offset), limit)?;
+            }
+        } else if let Some(old) = cell.content {
+            preserve(old, start, limit)?;
         }
     }
-    kept.sort_unstable_by_key(|r| r.0);
-    d.styles.character_overrides.retain_mut(|o| {
-        if o.text_id != id {
-            return true;
-        }
-        let i = kept.partition_point(|(_, end, _)| *end <= o.start);
-        let Some(&(from, until, to)) = kept.get(i) else { return false };
-        if o.start < from || o.end > until {
-            return false;
-        }
-        o.start = to.saturating_add(o.start.saturating_sub(from));
-        o.end = to.saturating_add(o.end.saturating_sub(from));
-        true
-    });
+    records.retain(|o| o.text_id != id);
+    records.extend(moved);
+    records.sort_by(|a, b| (a.text_id.as_str(), a.start).cmp(&(b.text_id.as_str(), b.start)));
+    Ok(())
 }
 
 /// Writes the draft back: cells in grid order, cell story rebuilt. Every text line of a cell is a
@@ -170,7 +199,7 @@ fn commit(d: &mut LayoutDoc, t: &mut StudioTable, mut dr: Draft) -> Result<(), L
     }
     let total = text.len() as u64;
     if let Some(id) = &t.cell_story_id {
-        remap_overrides(d, id, &dr, &ranges, total);
+        remap_overrides(d, id, &dr, &ranges, total)?;
     }
     t.cells = dr
         .cells
@@ -283,7 +312,7 @@ pub(crate) fn transform(doc: &LayoutDoc, rec: &LayoutRecords, edit: &TableEdit) 
                 stroke_order: Default::default(),
             };
             let cells = (0..*rows).flat_map(|row| (0..*columns).map(move |c| (new_cell(row, c), String::new()))).collect();
-            commit(&mut d, &mut t, Draft { cells })?;
+            commit(&mut d, &mut t, Draft { cells, merged: None })?;
             r.longdoc.tables.push(t);
         }
         TableEdit::DeleteTable { table } => {
@@ -408,7 +437,8 @@ pub(crate) fn transform(doc: &LayoutDoc, rec: &LayoutRecords, edit: &TableEdit) 
             let (r1, c1) = (row.saturating_add(*rows), column.saturating_add(*columns));
             let mut dr = draft(&d, &t);
             // Every cell must lie wholly inside or wholly outside the block.
-            let mut texts = Vec::new();
+            let mut joined = String::new();
+            let mut merged = MergedContent { row: *row, column: *column, parts: Vec::new() };
             for (c, body) in &dr.cells {
                 let (cr1, cc1) = (c.row.saturating_add(c.row_span), c.column.saturating_add(c.column_span));
                 let overlaps = c.row < r1 && *row < cr1 && c.column < c1 && *column < cc1;
@@ -417,7 +447,13 @@ pub(crate) fn transform(doc: &LayoutDoc, rec: &LayoutRecords, edit: &TableEdit) 
                     return Err(LayoutUiError::Table("cells_overlap"));
                 }
                 if inside && !body.is_empty() {
-                    texts.push(body.clone());
+                    if !joined.is_empty() {
+                        joined.push('\n');
+                    }
+                    if let Some(old) = c.content {
+                        merged.parts.push((old, joined.len() as u64));
+                    }
+                    joined.push_str(body);
                 }
             }
             dr.cells.retain(|(c, _)| !(c.row >= *row && c.row < r1 && c.column >= *column && c.column < c1) || (c.row == *row && c.column == *column));
@@ -425,7 +461,8 @@ pub(crate) fn transform(doc: &LayoutDoc, rec: &LayoutRecords, edit: &TableEdit) 
             top_left.0.row_span = *rows;
             top_left.0.column_span = *columns;
             top_left.0.content = None;
-            top_left.1 = texts.join("\n");
+            top_left.1 = joined;
+            dr.merged = Some(merged);
             commit(&mut d, &mut t, dr)?;
             *table_mut(&mut r, table)? = t;
         }
