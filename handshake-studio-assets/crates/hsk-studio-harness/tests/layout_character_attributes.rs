@@ -17,6 +17,59 @@ use hsk_studio_press::{VectorItem, read_vector_document};
 use serde_json::{Map, Value, json};
 use std::path::Path;
 
+fn check_tracking_at_caret(offset: u64, expected: f64) {
+    let (mut viewer, story) = layout_with("aéz");
+    ok(&mut viewer, "layout.set_character_attributes", json!({
+        "story": story, "start": 1, "end": 3, "attributes": {"tracking": 50}
+    }));
+    let point = read(&mut viewer, &story, offset, offset);
+    ok(&mut viewer, "layout.replace_text", json!({
+        "story": story, "start": offset, "end": offset, "text": "B"
+    }));
+    let typed = read(&mut viewer, &story, offset, offset + 1);
+    assert_eq!(typed["fields"]["tracking"], json!(expected));
+    for field in ["fields", "defaulted"] {
+        assert_eq!(point[field]["tracking"], typed[field]["tracking"], "{field} at {offset}");
+    }
+}
+
+#[test]
+fn layout_repair_caret_before_override_matches_inserted_text() {
+    check_tracking_at_caret(1, 0.0);
+}
+
+#[test]
+fn layout_repair_caret_after_override_matches_inserted_text() {
+    check_tracking_at_caret(3, 50.0);
+}
+
+#[test]
+fn layout_repair_shorter_cell_edit_undo_restores_the_original_override() {
+    let (mut v, story) = layout_with("host");
+    ok(&mut v, "layout.table.insert_table", json!({
+        "story": story, "paragraph": 0, "rows": 1, "columns": 1, "header_rows": 0
+    }));
+    let table = v.layout_editor().unwrap().tables_of(&story)[0].table_id.clone();
+    let set = |v: &mut Viewer, text: &str| {
+        ok(v, "layout.table.set_cell_text", json!({"table": table, "row": 0, "column": 0, "text": text}))
+    };
+    set(&mut v, "longer");
+    let cell = v.layout_editor().unwrap().tables_of(&story)[0].cell_story_id.clone().unwrap();
+    ok(&mut v, "layout.set_character_attributes", json!({
+        "story": cell, "start": 0, "end": 5, "attributes": {"tracking": 10}
+    }));
+    let before = v.run().document_entry("layout_records").unwrap().to_vec();
+    let depth = undo_labels(&v).len();
+    set(&mut v, "短");
+    assert_eq!(undo_labels(&v).len(), depth + 1);
+    assert_eq!(read(&mut v, &cell, 0, 3)["fields"]["tracking"], json!(0.0));
+    ok(&mut v, "layout.undo", json!({}));
+    assert_eq!(v.run().document_entry("layout_records").unwrap(), before);
+    assert_eq!(read(&mut v, &cell, 0, 5)["fields"]["tracking"], json!(10.0));
+    ok(&mut v, "layout.redo", json!({}));
+    assert_eq!(read(&mut v, &cell, 0, 3)["fields"]["tracking"], json!(0.0));
+}
+
 fn params(v: Value) -> Map<String, Value> {
     match v {
         Value::Object(m) => m,

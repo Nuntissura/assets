@@ -5,6 +5,55 @@ use hsk_studio_accord::CancellationToken;
 use hsk_studio_folio::*;
 use hsk_studio_layout::*;
 
+fn lifted_cell(minimum: f64, justification: VerticalJustification) -> TableProposal {
+    let doc = document(60.0);
+    let host = story(1, "x", &[(0, 1)]);
+    let (ranges, shaped) = paragraphs("a\nb\nc");
+    let mut cells = story(2, "a\nb\nc", &ranges);
+    let mut c = cell(0, 0, Some((0, 5)));
+    c.vertical_justification = justification;
+    let t = table(&[60.0], vec![row(TableRowType::Body, minimum)], vec![c]);
+    let mut styles = StudioTypeStyleRecords::new(doc.document_id.clone());
+    let style_id = id("STYS", 1);
+    cells.paragraphs[2].style_ref = Some(style_id.clone());
+    styles.styles.push(StudioTypeStyle {
+        schema_id: TypeStyleSchema::V1, style_id: style_id.clone(), scope: TypeStyleScope::Paragraph,
+        name: "lift".into(), based_on: None, next_style: None, font_family: None, font_style: None,
+        font_size: Some(len(12.0)), fill: None, line_height: None, letter_spacing: None,
+        align: Some(StudioTextAlign::Left), grep_styles: Vec::new(),
+    });
+    styles.style_composition.push(StudioStyleComposition {
+        style_id, settings: StudioCompositionSettings { space_before: Some(len(-1000.0)), ..Default::default() },
+    });
+    layout_table(
+        &TableRequest {
+            document: &doc, table: &t, host_story: &host, host_resolved_text: None,
+            cell_story: Some(&cells), cell_resolved_text: None, cell_paragraphs: &shaped,
+            start: None, composer: Composer::FirstFit, space: SpaceParams::default(),
+            expected_revision: doc.revision, limits: TableLimits::default(),
+        },
+        &TypesetOptions { styles: Some(StyleSource { records: &styles, default_font_size_pt: 12.0 }), ..Default::default() },
+        &CancellationToken::default(),
+    ).unwrap()
+}
+
+#[test]
+fn layout_repair_lifted_cell_reserves_space_for_the_deepest_line() {
+    let p = lifted_cell(1.0, VerticalJustification::Top);
+    assert_eq!(p.parts[0].rows[0].height_pt, 24.0);
+    assert!(p.overset_cells.is_empty());
+    assert_eq!(p.text.frames[0].lines.iter().map(|l| l.baseline_y_pt).collect::<Vec<_>>(), [10.0, 22.0, 10.0]);
+}
+
+#[test]
+fn layout_repair_vertical_justification_positions_the_complete_line_block() {
+    for (mode, expected) in [(VerticalJustification::Bottom, [26.0, 38.0, 26.0]), (VerticalJustification::Center, [18.0, 30.0, 18.0])] {
+        let p = lifted_cell(40.0, mode);
+        assert_eq!(p.parts[0].rows[0].height_pt, 40.0);
+        assert_eq!(p.text.frames[0].lines.iter().map(|l| l.baseline_y_pt).collect::<Vec<_>>(), expected);
+    }
+}
+
 fn id(prefix: &str, n: u32) -> String {
     format!("{prefix}-019abcde-0000-7000-8000-{n:012x}")
 }

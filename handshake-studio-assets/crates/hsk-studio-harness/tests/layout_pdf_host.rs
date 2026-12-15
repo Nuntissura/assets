@@ -18,6 +18,59 @@ use hsk_studio_harness_core::manual::{self, DRIVE_VIEWER};
 use hsk_studio_press::{VectorItem, read_vector_document};
 use serde_json::{Value, json};
 
+use hsk_studio_session::{Action, Cost, JobPort, JobRefused, JobScope, JobTicket};
+use std::sync::{Arc, Mutex};
+
+#[derive(Default)]
+struct FullPort(Mutex<Vec<String>>);
+
+impl JobPort for FullPort {
+    fn admit(&self, scope: &JobScope<'_>, _: Cost) -> Result<JobTicket, JobRefused> {
+        assert_eq!(scope.action, Action::Export);
+        self.0.lock().unwrap().push(scope.resource.as_str().to_owned());
+        Err(JobRefused { retry_after_ms: 17 })
+    }
+
+    fn release(&self, _: JobTicket) {
+        panic!("no ticket was issued");
+    }
+}
+
+fn check_layout_admission(render: bool) {
+    let dir = Scratch::new("layout-bound-job");
+    let mut viewer = Viewer::new(Prefer::Cpu);
+    deck(&mut viewer, "A sized layout without an open session");
+    assert!(viewer.run().snapshot().is_none());
+    let source = dir.0.join("source.pdf");
+    if render {
+        let bytes = viewer.layout_pdf_bytes(&LayoutPdfSettings::default()).unwrap().0;
+        std::fs::write(&source, bytes).unwrap();
+    }
+    let port = Arc::new(FullPort::default());
+    viewer.set_job_port(port.clone());
+    let output = dir.0.join(if render { "bound.png" } else { "bound.pdf" });
+    let outcome = if render {
+        viewer.render_pdf_page(&source, 0, 0.1, &output, false)
+    } else {
+        viewer.export_layout_pdf(&output, false, &LayoutPdfSettings::default())
+    };
+    let asks = port.0.lock().unwrap();
+    assert_eq!(asks.len(), 1, "the bound JobPort must decide before output");
+    assert!(asks[0].starts_with("SDOC-"));
+    assert_eq!(outcome.unwrap_err().code, "overloaded");
+    assert!(!output.exists());
+}
+
+#[test]
+fn layout_repair_pdf_export_requires_bound_admission_for_detached_layout() {
+    check_layout_admission(false);
+}
+
+#[test]
+fn layout_repair_page_render_requires_bound_admission_for_detached_layout() {
+    check_layout_admission(true);
+}
+
 const CMYK_ICC: &[u8] = include_bytes!("../../hsk-studio-prism/tests/oracle/profiles/hsk-synth-cmyk-v2.icc");
 
 /// A 3-page 1920 x 1080 pt deck with one frame of text on page 1.
