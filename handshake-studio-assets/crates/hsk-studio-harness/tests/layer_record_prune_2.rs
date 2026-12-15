@@ -243,3 +243,99 @@ fn batch_action_prunes_readable_entries_and_reports_an_unreadable_part_once() {
         assert!(!bytes.windows(id.len()).any(|w| w == id.as_bytes()), "{token} still mentions {id}");
     }
 }
+
+fn batch_import_delete(scratch: &Scratch, input: &Path, gone: &[String]) -> std::path::PathBuf {
+    let out = scratch.0.join("out");
+    let job = BatchJob {
+        job_id: "prune-import".into(),
+        source_set: SourceSet::ExplicitFileList(vec![input.to_string_lossy().into_owned()]),
+        applied_automation: Automation::CommandSequence(vec![delete_step(gone)]),
+        output_targets: vec![OutputTarget { format_id: "handshake".into(), export_recipe_id: None, destination: out.to_string_lossy().into_owned(), colour_profile_policy: None, resize_policy: None, overwrite_policy: OverwritePolicy::Rename }],
+        filename_template: vec![TemplateToken::OriginalFilename],
+        error_policy: ErrorPolicy::StopOnFirstError,
+        concurrency: 1,
+        post_processing: vec![],
+    };
+    let job_file = scratch.0.join("job.json");
+    std::fs::write(&job_file, job.export()).unwrap();
+    let args = ["batch", job_file.to_str().unwrap(), "--provider", "chronicle.patch"].map(str::to_string);
+    let ran = cli::run(&args);
+    assert_eq!(ran.exit, 0, "{}", ran.stdout);
+    let result: Value = serde_json::from_str(&ran.stdout).unwrap();
+    assert_eq!(result["report"]["warnings"], json!([]));
+    out.join(input.file_name().unwrap())
+}
+
+#[test]
+fn batch_import_records_prune_to_a_session_override_without_editing_the_original() {
+    use hsk_studio_folio::{Budget, StudioRasterLayerRecord, StudioRasterRecords, validate_raster_records};
+    use hsk_studio_harness_core::harness::TrustAll;
+    use hsk_studio_package::{ImportEntry, ImportRole, Limits, read_package};
+
+    let scratch = Scratch::new("prune2-import-records");
+    let cancel = CancellationToken::default();
+    let mut native = hsk_studio_harness::import::import(&common::two_layer_psd(), &TrustAll, &cancel).unwrap();
+    let doc = native.snapshot.document();
+    let id = |name: &str| doc.layers.iter().find(|l| l.name == name).unwrap().layer_id.clone();
+    let (keep, gone) = (id("base"), id("top"));
+    let mut records = StudioRasterRecords::new(doc.document_id.clone());
+    records.layers = vec![StudioRasterLayerRecord::new(keep.clone()), StudioRasterLayerRecord::new(gone.clone())];
+    validate_raster_records(&records, doc, Budget::default(), &cancel, &TrustAll).unwrap();
+    let original = serde_json::to_vec(&records).unwrap();
+    native.imports.retain(|e| e.role != ImportRole::Records);
+    native.imports.push(ImportEntry::new(ImportRole::Records, original.clone()));
+    let input = scratch.0.join("raster.handshake");
+    std::fs::write(&input, native.to_package(&cancel).unwrap()).unwrap();
+    assert!(package(&input).1["raster_records"].is_null());
+    let output = batch_import_delete(&scratch, &input, std::slice::from_ref(&gone));
+    let opened = read_package(&std::fs::read(&output).unwrap(), &Limits::default(), Budget::default(), &TrustAll, &cancel).unwrap();
+    assert_eq!(opened.import_bytes(ImportRole::Records), Some(original.as_slice()));
+    let (layers, entries) = package(&output);
+    assert!(!layers.contains_key(&gone) && layers.contains_key(&keep));
+    records.layers.retain(|r| r.layer_id != gone);
+    assert_eq!(entries["raster_records"]["records"], json!(records), "the session override must supersede the immutable import");
+}
+
+#[test]
+fn batch_import_receipt_alone_keeps_a_deleted_shapes_path() {
+    use hsk_studio_folio::Budget;
+    use hsk_studio_harness_core::harness::TrustAll;
+    use hsk_studio_package::{Extras, ImportEntry, ImportRole, Limits, MemoryAssetSource, WriteOptions, read_package, write_package_with};
+
+    let scratch = Scratch::new("prune2-import-receipt");
+    let cancel = CancellationToken::default();
+    let source = scratch.0.join("paper.psd");
+    std::fs::write(&source, solid_psd(96, 64, "paper", [255, 255, 255])).unwrap();
+    let mut v = Viewer::new(Prefer::Cpu);
+    v.open(&source).unwrap();
+    v.set_vector_tool(VectorTool { fill_on: true, fill: [200, 0, 0], stroke_on: false, ..VectorTool::default() });
+    let gone = v.draw_shape(ShapeKind::Rectangle, [10.0, 4.0], [30.0, 16.0], false).unwrap();
+    let unreferenced = v.draw_shape(ShapeKind::Rectangle, [10.0, 20.0], [30.0, 32.0], false).unwrap();
+    let fixture = scratch.0.join("fixture.handshake");
+    v.save(&fixture, false).unwrap();
+    drop(v);
+    let (layers, entries) = package(&fixture);
+    let path = layers[&gone]["payload"]["path_ids"][0].as_str().unwrap();
+    let other = layers[&unreferenced]["payload"]["path_ids"][0].as_str().unwrap();
+    let paths = ids_of(&entries["vector"], "/paths", "path_id");
+    assert!(paths.iter().any(|id| id == path) && paths.iter().any(|id| id == other));
+    let mut opened = read_package(&std::fs::read(&fixture).unwrap(), &Limits::default(), Budget::default(), &TrustAll, &cancel).unwrap();
+    let mut receipt: Value = serde_json::from_slice(opened.import_bytes(ImportRole::Receipt).unwrap()).unwrap();
+    receipt["path_id"] = json!(path);
+    let receipt = serde_json::to_vec(&receipt).unwrap();
+    let original = opened.imports.iter().find(|e| e.role == ImportRole::Receipt).unwrap().name.clone();
+    opened.quarantined.retain(|q| q.name != original);
+    opened.quarantined.push(ImportEntry::new(ImportRole::Receipt, receipt.clone()).to_opaque());
+    let mut bytes = Vec::new();
+    write_package_with(opened.snapshot().unwrap(), &MemoryAssetSource::from_opened(&opened), &Extras { quarantined: &opened.quarantined, previews: &[] }, &WriteOptions::default(), &Limits::default(), &cancel, &mut bytes).unwrap();
+    let input = scratch.0.join("receipt.handshake");
+    std::fs::write(&input, bytes).unwrap();
+    let output = batch_import_delete(&scratch, &input, &[gone.clone(), unreferenced.clone()]);
+    let result = read_package(&std::fs::read(&output).unwrap(), &Limits::default(), Budget::default(), &TrustAll, &cancel).unwrap();
+    assert_eq!(result.import_bytes(ImportRole::Receipt), Some(receipt.as_slice()));
+    let (layers, entries) = package(&output);
+    assert!(!layers.contains_key(&gone) && !layers.contains_key(&unreferenced));
+    let remaining = ids_of(&entries["vector"], "/paths", "path_id");
+    assert!(!remaining.iter().any(|id| id == other), "a path with no reference must still be pruned");
+    assert!(remaining.iter().any(|id| id == path), "the immutable receipt still names the path");
+}
