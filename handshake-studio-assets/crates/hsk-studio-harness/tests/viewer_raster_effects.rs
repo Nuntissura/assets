@@ -753,6 +753,22 @@ fn effects_repair_uncropped_dng_preserves_empty_rdf() {
     assert_opaque_dng_packet("effects-empty-rdf", packet);
 }
 
+#[test]
+fn effects_repair_uncropped_dng_rejects_non_packet_bytes() {
+    use hsk_studio_develop::{DngCompression, DngPreview};
+    let scratch = Scratch::new("effects-invalid-packet");
+    let source = scratch.0.join("photo.dng");
+    std::fs::write(&source, synthetic_dng(64, 48)).unwrap();
+    let mut viewer = open(&source);
+    let dng = DevelopExport::Dng { compression: DngCompression::None, preview: DngPreview::Medium, allow_dropped: true };
+    let out = scratch.0.join("invalid.dng");
+    for packet in [b"not xmp".as_slice(), b"<x:xmpmeta>\x00</x:xmpmeta>", b"<x:xmpmeta>\xff</x:xmpmeta>"] {
+        viewer.set_develop_dng_xmp(Some(packet.to_vec())).unwrap();
+        assert_eq!(viewer.export_develop(&out, dng, false).unwrap_err().code, "xmp_invalid");
+        assert!(!out.exists());
+    }
+}
+
 fn assert_opaque_dng_packet(label: &str, packet: &str) {
     use hsk_studio_develop::{DngCompression, DngPreview};
     let scratch = Scratch::new(label);

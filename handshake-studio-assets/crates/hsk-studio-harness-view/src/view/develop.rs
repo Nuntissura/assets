@@ -905,13 +905,13 @@ pub(super) fn crop_json(c: &NormalizedCrop) -> Value {
 /// stale caller crop to `HasCrop` `False`; with no packet and no crop the DNG carries none, as before. The second
 /// value says what happened to the crop keys: `written`, `unchanged` or `absent` (no packet). A packet over
 /// develop's `MAX_XMP_BYTES` is passed on unchanged, so develop's own `limit_xmp_bytes` refuses it as before; a
-/// full-frame packet over the sidecar reader's limits stays opaque to Studio and is validated by develop. Other
-/// unreadable packets refuse `xmp_invalid` naming the codec's code; a recipe the codec refuses keeps the
+/// full-frame packet the sidecar codec cannot edit stays opaque to Studio and is validated by develop. Explicit
+/// crops require an editable packet (`xmp_invalid` on refusal); a recipe the codec refuses keeps the
 /// codec's code (`crs_recipe_invalid`, `crs_value_not_finite`). The flips have no crs: key (the export report notes
 /// `develop_crop_flip_not_in_dng_xmp`). Studio's own DNG import does not read the crs: keys back (next-lane
 /// candidate).
 fn dng_xmp_with_crop(packet: Option<&[u8]>, cropped: bool, recipe: &hsk_studio_develop::DevelopRecipe) -> Result<(Option<Vec<u8>>, &'static str), Refusal> {
-    use hsk_studio_interop_lrcat::{XmpError, XmpLimits, write_sidecar_crop};
+    use hsk_studio_interop_lrcat::{XmpLimits, write_sidecar_crop};
     if packet.is_none() && !cropped {
         return Ok((None, "absent"));
     }
@@ -920,15 +920,11 @@ fn dng_xmp_with_crop(packet: Option<&[u8]>, cropped: bool, recipe: &hsk_studio_d
     }
     let merged = match write_sidecar_crop(packet, recipe, &XmpLimits::default()) {
         Ok(bytes) => bytes,
-        Err(XmpError::TextTooLong | XmpError::DepthExceeded | XmpError::NodesExceeded | XmpError::KeywordsExceeded | XmpError::InputTooLarge) if !cropped => {
-            return Ok((packet.map(<[u8]>::to_vec), "unchanged"));
-        }
-        Err(e) => {
-            return Err(match e.code() {
-                code @ ("crs_recipe_invalid" | "crs_value_not_finite") => Refusal::new(code, "the develop recipe's crop"),
-                code => Refusal::new("xmp_invalid", format!("the crs: codec refused the packet: {code}")),
-            });
-        }
+        Err(e) => match e.code() {
+            code @ ("crs_recipe_invalid" | "crs_value_not_finite") => return Err(Refusal::new(code, "the develop recipe's crop")),
+            _ if !cropped => return Ok((packet.map(<[u8]>::to_vec), "unchanged")),
+            code => return Err(Refusal::new("xmp_invalid", format!("the crs: codec refused the packet: {code}"))),
+        },
     };
     let state = if packet == Some(merged.as_slice()) { "unchanged" } else { "written" };
     Ok((Some(merged), state))
