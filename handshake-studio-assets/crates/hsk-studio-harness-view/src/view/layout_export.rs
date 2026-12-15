@@ -909,6 +909,21 @@ fn report_json(r: &hsk_studio_layout::PreflightReport, findings: usize) -> Value
     })
 }
 
+/// A detached layout uses a shared template document id. Derive a stable SDOC from the
+/// export destination or render source without opening either file before admission.
+fn layout_file_resource(path: &Path) -> Result<DomainId> {
+    let path = std::path::absolute(path).map_err(|_| LayoutExportRefusal::new("job_resource_invalid", "layout path"))?;
+    let mut key = b"hsk.studio.layout.file\0".to_vec();
+    key.extend_from_slice(path.as_os_str().as_encoded_bytes());
+    #[cfg(windows)]
+    key.make_ascii_lowercase();
+    let mut digest = hsk_studio_prism::profile_hash(&key);
+    digest[6] = (digest[6] & 0x0f) | 0x70;
+    digest[8] = (digest[8] & 0x3f) | 0x80;
+    let id = format!("SDOC-{}-{}-{}-{}-{}", hex(&digest[..4]), hex(&digest[4..6]), hex(&digest[6..8]), hex(&digest[8..10]), hex(&digest[10..16]));
+    DomainId::parse(&id).map_err(|_| LayoutExportRefusal::new("job_resource_invalid", "layout file"))
+}
+
 impl Viewer {
     /// Opens the Layout Editor; a page size or count starts a new blank layout (module docs).
     pub fn layout_open(&mut self, page_size_pt: Option<(f64, f64)>, pages: Option<u32>) -> Result<Value> {
@@ -965,8 +980,12 @@ impl Viewer {
     }
 
     /// One admitted job around `work` (module docs): settled once with its outcome.
-    fn as_export_job(&mut self, work: impl FnOnce(&mut Self) -> Result<Value>) -> Result<Value> {
-        let admission = self.job_admission();
+    fn as_export_job(&mut self, path: &Path, work: impl FnOnce(&mut Self) -> Result<Value>) -> Result<Value> {
+        let resource = match self.run.snapshot() {
+            Some(s) => DomainId::parse(&s.document().document_id).map_err(|_| LayoutExportRefusal::new("job_resource_invalid", "open document"))?,
+            None => layout_file_resource(path)?,
+        };
+        let admission = self.job_admission_of(resource);
         let head = self.document_head();
         let correlation = admission.next_correlation();
         let job = admission
@@ -1243,7 +1262,7 @@ impl Viewer {
 
     /// Writes [`Viewer::layout_pdf_bytes`] to `path` (module docs).
     pub fn export_layout_pdf(&mut self, path: &Path, overwrite: bool, settings: &LayoutPdfSettings<'_>) -> Result<Value> {
-        self.as_export_job(|v| {
+        self.as_export_job(path, |v| {
             refuse_existing(path, overwrite)?;
             let (bytes, mut summary) = v.layout_pdf_bytes(settings)?;
             write_atomic(path, &bytes).map_err(|code| LayoutExportRefusal::new(code, path.display().to_string()))?;
@@ -1254,7 +1273,7 @@ impl Viewer {
 
     /// Writes the live layout as an IDML package to `path` (module docs).
     pub fn export_layout_idml(&mut self, path: &Path, overwrite: bool) -> Result<Value> {
-        self.as_export_job(|v| {
+        self.as_export_job(path, |v| {
             refuse_existing(path, overwrite)?;
             let live = v.live_layout()?;
             let (doc, rec) = (&live.doc, &live.rec);
@@ -1286,7 +1305,7 @@ impl Viewer {
 
     /// Renders page `page` of the PDF at `source` to an RGB PNG at `out` (module docs).
     pub fn render_pdf_page(&mut self, source: &Path, page: usize, px_per_pt: f64, out: &Path, overwrite: bool) -> Result<Value> {
-        self.as_export_job(|v| {
+        self.as_export_job(source, |v| {
             refuse_existing(out, overwrite)?;
             let bytes = read_bounded(source, crate::import::MAX_SOURCE_BYTES, "source_unreadable")?;
             let page_image = render_page(&bytes, page, px_per_pt, &hsk_studio_press::Limits::default(), v.cancel).map_err(|e| LayoutExportRefusal::new(e.code(), "render_page"))?;

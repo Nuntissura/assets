@@ -296,9 +296,9 @@ pub fn place_sidenotes(
             })
             .collect();
         let bottom = lines
-            .last()
-            .and_then(|l| n.paragraphs.get(l.paragraph).map(|p| l.baseline_y_pt + (p.line_height_pt - p.ascent_pt)))
-            .unwrap_or(top);
+            .iter()
+            .filter_map(|l| n.paragraphs.get(l.paragraph).map(|p| l.baseline_y_pt + (p.line_height_pt - p.ascent_pt)))
+            .fold(top, f64::max);
         match stacks.iter_mut().find(|s| s.0 == fp.frame_id && s.1 == right) {
             Some(s) => s.2 = bottom,
             None => stacks.push((fp.frame_id.clone(), right, bottom)),

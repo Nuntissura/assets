@@ -72,11 +72,15 @@ pub(crate) fn compose_from(
     Ok((out, c.overset))
 }
 
-/// Where composed text ends: the frame of the last line and its bottom.
-fn end_of(lines: &[Vec<Line>], paragraphs: &[ShapedParagraph], offset: usize) -> Option<FlowPosition> {
-    let (fi, l) = lines.iter().enumerate().rev().find_map(|(i, f)| f.last().map(|l| (i, l)))?;
-    let p = paragraphs.get(l.paragraph.checked_sub(offset)?)?;
-    Some(FlowPosition { frame: fi, y_pt: l.baseline_y_pt + (p.line_height_pt - p.ascent_pt) })
+/// Where composed text ends: the deepest line bottom in the last occupied frame.
+fn end_of(lines: &[Vec<Line>], paragraphs: &[ShapedParagraph]) -> Option<FlowPosition> {
+    let (frame, occupied) = lines.iter().enumerate().rev().find(|(_, f)| !f.is_empty())?;
+    let mut y_pt = f64::NEG_INFINITY;
+    for l in occupied {
+        let p = paragraphs.get(l.paragraph)?;
+        y_pt = y_pt.max(l.baseline_y_pt + (p.line_height_pt - p.ascent_pt));
+    }
+    Some(FlowPosition { frame, y_pt })
 }
 
 /// Reflows the host story of `req` with its anchored tables (module docs).
@@ -137,7 +141,7 @@ pub fn reflow_with_tables(
                 l.paragraph = l.paragraph.checked_add(from).ok_or(LayoutError::BudgetExceeded)?;
             }
         }
-        let end = end_of(&seg, paragraphs, 0).or(pos);
+        let end = end_of(&seg, paragraphs).or(pos);
         for (dst, src) in lines.iter_mut().zip(seg) {
             dst.extend(src);
         }

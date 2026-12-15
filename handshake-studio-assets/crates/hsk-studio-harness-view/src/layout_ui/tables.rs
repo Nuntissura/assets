@@ -111,6 +111,40 @@ fn draft(d: &LayoutDoc, t: &StudioTable) -> Draft {
     }
 }
 
+/// Move local formatting with surviving cells. Only a run wholly backed by unchanged bytes
+/// can be kept as one override. A replacement must never inherit a neighbouring cell's bytes.
+fn remap_overrides(d: &mut LayoutDoc, id: &str, dr: &Draft, ranges: &[Option<(u64, u64)>], total: u64) {
+    if !d.styles.character_overrides.iter().any(|o| o.text_id == id) {
+        return;
+    }
+    let mut kept: Vec<(u64, u64, u64)> = Vec::new();
+    for ((cell, _), range) in dr.cells.iter().zip(ranges) {
+        let (Some(old), Some((start, end))) = (cell.content, *range) else { continue };
+        let len = old.end.saturating_sub(old.start).min(end.min(total).saturating_sub(start));
+        if let Some((from, until, to)) = kept.last_mut()
+            && *until == old.start && to.saturating_add(until.saturating_sub(*from)) == start
+        {
+            *until = until.saturating_add(len);
+        } else {
+            kept.push((old.start, old.start.saturating_add(len), start));
+        }
+    }
+    kept.sort_unstable_by_key(|r| r.0);
+    d.styles.character_overrides.retain_mut(|o| {
+        if o.text_id != id {
+            return true;
+        }
+        let i = kept.partition_point(|(_, end, _)| *end <= o.start);
+        let Some(&(from, until, to)) = kept.get(i) else { return false };
+        if o.start < from || o.end > until {
+            return false;
+        }
+        o.start = to.saturating_add(o.start.saturating_sub(from));
+        o.end = to.saturating_add(o.end.saturating_sub(from));
+        true
+    });
+}
+
 /// Writes the draft back: cells in grid order, cell story rebuilt. Every text line of a cell is a
 /// paragraph whose partition includes its newline, and a cell's content range covers its
 /// paragraphs with their newlines, so the shaped cell paragraphs (`cell_paragraphs`) tile each
@@ -135,6 +169,9 @@ fn commit(d: &mut LayoutDoc, t: &mut StudioTable, mut dr: Draft) -> Result<(), L
         text.pop();
     }
     let total = text.len() as u64;
+    if let Some(id) = &t.cell_story_id {
+        remap_overrides(d, id, &dr, &ranges, total);
+    }
     t.cells = dr
         .cells
         .into_iter()
@@ -356,7 +393,10 @@ pub(crate) fn transform(doc: &LayoutDoc, rec: &LayoutRecords, edit: &TableEdit) 
             let mut t = table_mut(&mut r, table)?.clone();
             let mut dr = draft(&d, &t);
             let slot = dr.cells.iter_mut().find(|(c, _)| c.row == *row && c.column == *column).ok_or(LayoutUiError::Table("cell_missing"))?;
-            slot.1 = text.clone();
+            if slot.1 != *text {
+                slot.0.content = None;
+                slot.1 = text.clone();
+            }
             commit(&mut d, &mut t, dr)?;
             *table_mut(&mut r, table)? = t;
         }
@@ -384,6 +424,7 @@ pub(crate) fn transform(doc: &LayoutDoc, rec: &LayoutRecords, edit: &TableEdit) 
             let top_left = dr.cells.iter_mut().find(|(c, _)| c.row == *row && c.column == *column).ok_or(LayoutUiError::Table("cell_missing"))?;
             top_left.0.row_span = *rows;
             top_left.0.column_span = *columns;
+            top_left.0.content = None;
             top_left.1 = texts.join("\n");
             commit(&mut d, &mut t, dr)?;
             *table_mut(&mut r, table)? = t;

@@ -1569,11 +1569,17 @@ impl LayoutEditor {
         let windows: Vec<(u64, u64)> = if start == end { vec![(start, end)] } else { cuts.windows(2).map(|w| (w[0], w[1])).collect() };
         let mut segments: Vec<Segment> = Vec::with_capacity(windows.len());
         for (a, b) in windows {
-            // The byte whose attributes the segment reports (the insertion point at the story end reads the last byte).
-            let probe = if a < total { a } else { a.saturating_sub(1) };
+            // Typing extends the preceding run. At byte zero the first styles apply but local overrides shift right.
+            let probe = if a == b { a.saturating_sub(1) } else { a };
             let paragraph = st.paragraphs.get(st.paragraphs.partition_point(|p| p.end <= probe)).filter(|p| p.start <= probe).or_else(|| st.paragraphs.last().filter(|p| p.start <= probe));
             let range = st.character_ranges.get(st.character_ranges.partition_point(|r| r.end <= probe)).filter(|r| r.start <= probe);
-            let resolved = res.at(story, probe, paragraph.and_then(|p| p.style_ref.as_deref()), range.and_then(|r| r.style_ref.as_deref())).map_err(resolution_refused)?;
+            let paragraph_style = paragraph.and_then(|p| p.style_ref.as_deref());
+            let character_style = range.and_then(|r| r.style_ref.as_deref());
+            let resolved = if a == 0 && b == 0 {
+                res.styles_of(paragraph_style, character_style)
+            } else {
+                res.at(story, probe, paragraph_style, character_style)
+            }.map_err(resolution_refused)?;
             let (value, defaulted) = effective(&resolved)?;
             let language = range.and_then(|r| r.applied_language.clone());
             match segments.last_mut() {

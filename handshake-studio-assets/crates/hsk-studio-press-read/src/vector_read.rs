@@ -32,7 +32,7 @@
 //! `Malformed("reader_input")`, a damaged Flate tail is read to its prefix and noted on every page
 //! ([`VectorNote::StreamTailDamaged`]), an encrypted file is read as before (Press cannot decrypt;
 //! lead ruling F3) (tests `press/tests/hostile_vector_read.rs`). The interpreter runs on its own thread with the flatten
-//! stack ([`crate::RENDER_STACK_BYTES`], margin, not the guard); a panic there is a typed refusal. Budgets ([`MAX_VECTOR_ITEMS`], [`MAX_VECTOR_ELEMENTS`]) stop the
+//! stack ([`crate::RENDER_STACK_BYTES`], margin, not the guard); a panic there is a typed refusal. Budgets ([`MAX_VECTOR_ITEMS`], [`MAX_VECTOR_ELEMENTS`], `MAX_VECTOR_ACTUAL_TEXT_BYTES`) stop the
 //! recording with [`VectorNote::Budget`]; cancellation is polled every 64 items.
 #![deny(clippy::arithmetic_side_effects)]
 use crate::error::{Limits, PressError, Result};
@@ -52,6 +52,8 @@ use std::sync::Arc;
 
 /// Most recorded items over all pages.
 pub const MAX_VECTOR_ITEMS: usize = 200_000;
+/// Most UTF-8 bytes retained for glyph /ActualText over all pages.
+const MAX_VECTOR_ACTUAL_TEXT_BYTES: usize = 1 << 20;
 /// Most path elements over all recorded items.
 pub const MAX_VECTOR_ELEMENTS: usize = 4_000_000;
 /// Stops a shading is sampled at.
@@ -112,6 +114,7 @@ pub struct VectorGlyph {
     /// The `/ActualText` of the innermost marked-content span around the glyph (an inline `BDC` property
     /// dict of the page walk; [`read_vector_document`] only). Bounded at 4096 chars (`MAX_ACTUAL_TEXT_CHARS`): a longer
     /// value is cut there, ends with U+FFFD and notes the page [`VectorNote::ActualTextTruncated`].
+    /// Recording stops with [`VectorNote::Budget`] before another copy would exceed 1 MiB across pages.
     pub actual_text: Option<String>,
     /// Glyph space (1000 units per em) to user space.
     pub matrix: [f64; 6],
@@ -259,7 +262,8 @@ struct Recorder<'c> {
     /// Open marked content: whether it opened a layer.
     mark_stack: Vec<bool>,
     /// Open marked content: its `/ActualText`, if any (innermost last).
-    actual_stack: Vec<Option<String>>,
+    actual_stack: Vec<Option<&'c str>>,
+    actual_text_bytes: usize,
     /// Inside a Type 3 glyph procedure (its drawing consumes no walk events).
     type3: u32,
 }
@@ -449,6 +453,22 @@ impl Recorder<'_> {
             VectorModeIn::Stroke(props) => VectorMode::Stroke(Self::stroke(props, t)),
         };
         let Some(path) = self.convert(path, t) else { return };
+        // Charge only painted glyphs, after path admission and before allocating their owned text.
+        let mut glyph = glyph;
+        if let Some(info) = &mut glyph
+            && let Some(text) = self.actual_stack.iter().rev().find_map(|value| *value)
+        {
+            let Some(total) = self.actual_text_bytes.checked_add(text.len()).filter(|n| *n <= MAX_VECTOR_ACTUAL_TEXT_BYTES) else {
+                self.full = true;
+                self.notes.insert(VectorNote::Budget);
+                return;
+            };
+            self.actual_text_bytes = total;
+            if text.chars().count() > MAX_ACTUAL_TEXT_CHARS {
+                self.notes.insert(VectorNote::ActualTextTruncated);
+            }
+            info.actual_text = Some(text.to_owned());
+        }
         let blend = self.blend;
         let source = if matches!(paint, VectorPaint::Solid(_)) { source } else { None };
         self.items.push(VectorItem::Draw { path, mode, paint, blend, glyph, source });
@@ -500,7 +520,7 @@ impl<'a> Device<'a> for Recorder<'_> {
     fn draw_glyph(&mut self, glyph: &Glyph<'a>, transform: Affine, glyph_transform: Affine, paint: &Paint<'a>, draw_mode: &GlyphDrawMode) {
         match glyph {
             Glyph::Outline(g) => {
-                if matches!(draw_mode, GlyphDrawMode::Invisible) {
+                if !self.live() || matches!(draw_mode, GlyphDrawMode::Invisible) {
                     return;
                 }
                 let outline = g.outline();
@@ -510,11 +530,7 @@ impl<'a> Device<'a> for Recorder<'_> {
                     hayro_interpret::hayro_cmap::BfString::Char(c) => c.to_string(),
                     hayro_interpret::hayro_cmap::BfString::String(s) => s,
                 });
-                let actual_text = self.actual_stack.iter().rev().find_map(Clone::clone);
-                if actual_text.as_ref().is_some_and(|a| a.chars().count() > MAX_ACTUAL_TEXT_CHARS) {
-                    self.notes.insert(VectorNote::ActualTextTruncated);
-                }
-                let info = VectorGlyph { font, glyph_id: g.glyph_id().to_u32(), unicode, actual_text, matrix: t.as_coeffs() };
+                let info = VectorGlyph { font, glyph_id: g.glyph_id().to_u32(), unicode, actual_text: None, matrix: t.as_coeffs() };
                 match draw_mode {
                     GlyphDrawMode::Fill => self.draw(&outline, t, paint, VectorModeIn::Fill(FillRule::NonZero), Some(info)),
                     GlyphDrawMode::Stroke(props) => self.draw(&outline, t, paint, VectorModeIn::Stroke(props), Some(info)),
@@ -554,7 +570,7 @@ impl<'a> Device<'a> for Recorder<'_> {
         };
         let mark = src.marks.get(self.mark_at);
         self.mark_at = self.mark_at.saturating_add(1);
-        self.actual_stack.push(mark.filter(|m| self.marks_ok && m.tag == tag).and_then(|m| m.actual_text.clone()));
+        self.actual_stack.push(mark.filter(|m| self.marks_ok && m.tag == tag).and_then(|m| m.actual_text.as_deref()));
         let opens = match mark {
             Some(m) if self.marks_ok && m.tag == tag => match m.layer {
                 // Only the outermost layer is kept (Illustrator layers are page level).
@@ -669,6 +685,7 @@ fn read(pdf: &[u8], max_bytes: usize, sources: Option<Option<&DocSource>>, cance
             let mut out = Vec::with_capacity(pages.len());
             let mut used_items = 0_usize;
             let mut used_elements = 0_usize;
+            let mut actual_text_bytes = 0_usize;
             for (n, page) in pages.iter().enumerate() {
                 let settings = InterpreterSettings { render_annotations: false, ..InterpreterSettings::default() };
                 let cache = InterpreterCache::new();
@@ -691,6 +708,7 @@ fn read(pdf: &[u8], max_bytes: usize, sources: Option<Option<&DocSource>>, cance
                     marks_ok: true,
                     mark_stack: Vec::new(),
                     actual_stack: Vec::new(),
+                    actual_text_bytes,
                     type3: 0,
                 };
                 interpret_page(page, &mut ctx, &mut rec);
@@ -706,6 +724,7 @@ fn read(pdf: &[u8], max_bytes: usize, sources: Option<Option<&DocSource>>, cance
                 }
                 used_items = used_items.saturating_add(rec.items.len());
                 used_elements = rec.elements;
+                actual_text_bytes = rec.actual_text_bytes;
                 let (items, mut notes) = (rec.items, rec.notes);
                 if fonts.over {
                     notes.insert(VectorNote::FontBytesBudget);

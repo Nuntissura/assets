@@ -361,14 +361,13 @@ fn compose_cell(
     for l in &mut lines {
         l.paragraph = l.paragraph.checked_add(i0).ok_or(TableError::TooLarge)?;
     }
-    let content_h = match lines.last() {
-        Some(l) => {
-            let p = &paragraphs[l.paragraph];
-            l.baseline_y_pt + (p.line_height_pt - p.ascent_pt) + bottom
-        }
-        None => top + bottom,
-    };
+    let content_h = block_bounds(&lines, paragraphs).map_or(top, |(_, deepest)| deepest) + bottom;
     Ok(CellText { lines, content_h })
+}
+
+/// Signed paragraph spacing can lift a later line above its predecessor.
+fn block_bounds(lines: &[Line], paragraphs: &[ShapedParagraph]) -> Option<(f64, f64)> {
+    lines.iter().map(|l| line_box(l, paragraphs)).reduce(|(top, bottom), (a, b)| (top.min(a), bottom.max(b)))
 }
 
 /// Line box (top, bottom) relative to the cell top.
@@ -637,8 +636,8 @@ pub fn layout_table(
             continue;
         }
         let [top, _, bottom, _] = insets[ci];
-        if let (Some(first), Some(last)) = (text.lines.first(), text.lines.last()) {
-            let used = line_box(last, paragraphs).1 - line_box(first, paragraphs).0;
+        if let Some((start, end)) = block_bounds(&text.lines, paragraphs) {
+            let used = end - start;
             let inner = h - top - bottom;
             let free = (inner - used).max(0.0);
             vj_offset[ci] = match c.vertical_justification {
@@ -975,8 +974,8 @@ fn place_split(
         let mut taken = Vec::new();
         let mut k = *next;
         while let Some(l) = lines.get(k) {
-            let (_, lb) = line_box(l, plan.paragraphs);
-            if lb - offset > avail - bottom + EPS {
+            let (lt, lb) = line_box(l, plan.paragraphs);
+            if lb - offset > avail - bottom + EPS || lt - offset < top - EPS {
                 break;
             }
             let mut l2 = l.clone();
@@ -984,8 +983,8 @@ fn place_split(
             taken.push(l2);
             k = k.saturating_add(1);
         }
-        if let Some(l) = taken.last() {
-            content_h = content_h.max(line_box(l, plan.paragraphs).1 + bottom);
+        if let Some((_, deepest)) = block_bounds(&taken, plan.paragraphs) {
+            content_h = content_h.max(deepest + bottom);
             any_line = true;
         }
         if k < lines.len() {
