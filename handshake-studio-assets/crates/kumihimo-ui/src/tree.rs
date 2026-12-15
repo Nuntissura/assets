@@ -537,11 +537,11 @@ impl Interaction {
         }
         changed
     }
-    /// Release: activates the pressed control when released inside it (button rule), returning its author_id.
+    /// Release: activates the pressed control when released inside it while still enabled, returning its author_id.
     pub fn pointer_up(&mut self, tree: &Tree, p: Point) -> Option<String> {
         let pressed = self.pressed.take()?;
         self.rev = self.rev.wrapping_add(1);
-        let over = crate::hit::hit_test(tree, p).map(|id| tree.get(id).author_id.clone());
+        let over = crate::hit::hit_test(tree, p).filter(|id| !tree.effectively_disabled(*id)).map(|id| tree.get(id).author_id.clone());
         (over.as_deref() == Some(pressed.as_str())).then_some(pressed)
     }
     /// Tab / Shift+Tab through the tree's focus order; shows the ring. Returns the new focus.
