@@ -169,6 +169,37 @@ fn board_repair_duplicate_keeps_its_position() { independent_copy(true); }
 fn board_repair_duplicate_keeps_its_fill() { independent_copy(false); }
 
 #[test]
+fn board_repair_reroute_leaves_a_duplicate_connector_intact() {
+    use hsk_studio_harness::view::vector::TransformOp;
+    use hsk_studio_harness::view::vector::arrange::ReferencePoint;
+    for arrange in [true, false] {
+        let mut v = board_doc();
+        let a = shape(&mut v, 90.0, 100.0, "Start");
+        let b = shape(&mut v, 610.0, 100.0, "End");
+        let line = text(&ok(&mut v, "board.connector.create", json!({
+            "start": {"endpoint_node_id": a, "magnet": "RIGHT"},
+            "end": {"endpoint_node_id": b, "magnet": "LEFT"}
+        })), "node_id");
+        let copy = v.duplicate_layer(&line).unwrap();
+        let before = snapshot(&v);
+        let drawing = layer_paths(&v, &copy);
+        if arrange {
+            v.transform_layers(std::slice::from_ref(&b), TransformOp::Move { dx: 0.0, dy: 120.0 }, ReferencePoint::Centre).unwrap();
+        } else {
+            ok(&mut v, "board.node.move", json!({"node": b, "x": 610, "y": 220}));
+        }
+        let after = snapshot(&v);
+        assert!(layer_paths(&v, &line) != drawing);
+        assert_eq!(layer_paths(&v, &copy), drawing);
+        assert_eq!(node(&mut v, &line)["route_current"], true);
+        v.undo().unwrap();
+        assert!(snapshot(&v) == before);
+        v.redo().unwrap();
+        assert!(snapshot(&v) == after);
+    }
+}
+
+#[test]
 fn board_repair_add_uses_the_catalog_id_for_undo() {
     let mut v = board_doc();
     ok(&mut v, "board.add", json!({"name": "Plan"}));
