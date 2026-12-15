@@ -246,7 +246,7 @@ mod tests {
         let mut v = viewer();
         let before = v.run().ops().len();
         let e = v.run_command("prototype.capture_frame", &params(json!({}))).unwrap_err();
-        assert_eq!((e.code.as_str(), &e.detail), ("prototype_closed", &Value::Null), "{e:?}");
+        assert_eq!((e.code.as_str(), &e.detail), ("prototype_closed", &json!({"hint": "prototype.start_session first"})), "{e:?}");
         let record = own_record(&v, before, "prototype.capture_frame");
         assert_eq!((record["ok"].as_bool(), record["error"].as_str()), (Some(false), Some("command_refused")), "{record}");
         assert_eq!(record["observe"]["outcome"], "failure_validation", "{record}");
