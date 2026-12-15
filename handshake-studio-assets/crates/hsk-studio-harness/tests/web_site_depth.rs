@@ -1169,3 +1169,108 @@ fn a_save_onto_the_site_lock_file_is_refused() {
         cmd(run, "web.move_file", json!({"from": "a.png", "to": "b.png"}));
     });
 }
+
+#[test]
+fn web_repair_move_reports_denied_slashes_after_decoding() {
+    let dir = Scratch::new("denied-paths");
+    let page = r#"<!DOCTYPE html><html><head><title>x</title></head><body>
+<img src="img\hero.png"><img src="IMG%5Chero.png?size=2"><img src="img%5chero.png#alt">
+<!-- <img src="img\hero.png"> --><img src="img\another.png">
+</body></html>"#;
+    dir.write("site/index.html", page.as_bytes());
+    dir.write("site/img/hero.png", b"picture");
+    with_run(|run| {
+        define(run, &dir);
+        let moved = cmd(run, "web.move_file", json!({"from": "img/hero.png", "to": "new.png"}));
+        let receipt = &moved["receipt"];
+        let mut denied: Vec<_> = receipt["left_denied"].as_array().unwrap().iter().map(|r| r["reference"].as_str().unwrap()).collect();
+        denied.sort_unstable();
+        assert_eq!(denied, ["IMG%5Chero.png?size=2", "img%5chero.png#alt", "img\\hero.png"], "{receipt}");
+        assert_eq!(receipt["complete"], false);
+        assert_eq!(dir.read("site/index.html"), page);
+        assert_eq!(dir.read("site/new.png"), "picture");
+    });
+}
+
+#[test]
+fn web_repair_move_reports_skipped_folders() {
+    let dir = Scratch::new("nested-skip");
+    dir.write("site/img/hero.png", b"picture");
+    dir.write("site/caf\u{e9}/about.html", b"<img src='../img/hero.png'>");
+    with_run(|run| {
+        define(run, &dir);
+        let moved = cmd(run, "web.move_file", json!({"from": "img/hero.png", "to": "new.png"}));
+        let receipt = &moved["receipt"];
+        assert_eq!(receipt["complete"], false, "{receipt}");
+        assert_eq!(receipt["not_scanned"][0]["file"], "caf\u{e9}");
+        assert_eq!(dir.read("site/caf\u{e9}/about.html"), "<img src='../img/hero.png'>");
+    });
+}
+
+#[test]
+fn web_repair_sync_names_skipped_sources_and_binds_the_review() {
+    for (direction, from, to) in [("put", "site", "remote"), ("get", "remote", "site")] {
+        let dir = Scratch::new(direction);
+        dir.write(&format!("{from}/ok.html"), PAGE.as_bytes());
+        dir.write(&format!("{from}/caf\u{e9}.html"), PAGE.as_bytes());
+        dir.write(&format!("{to}/anchor.txt"), b"keep");
+        with_run(|run| {
+            define(run, &dir);
+            cmd(run, "web.remote_target", json!({"target_id": "local", "root_path": s(&dir.at("remote"))}));
+            let review = cmd(run, "web.synchronize", json!({"direction": direction}));
+            let applied = cmd(run, "web.synchronize", json!({"direction": direction, "apply": true, "plan_sha256": review["plan_sha256"]}));
+            let receipt = &applied["receipt"];
+            assert_eq!(receipt["complete"], false, "{receipt}");
+            assert_eq!(receipt["not_scanned"][0]["file"], "caf\u{e9}.html");
+            assert_eq!(review["not_scanned"], receipt["not_scanned"]);
+            assert_eq!(dir.read(&format!("{to}/ok.html")), PAGE);
+            assert!(!dir.at(&format!("{to}/caf\u{e9}.html")).exists());
+            let next = cmd(run, "web.synchronize", json!({"direction": direction}));
+            dir.write(&format!("{from}/caf\u{e9}/new.html"), PAGE.as_bytes());
+            assert_eq!(refused(run, "web.synchronize", json!({"direction": direction, "apply": true, "plan_sha256": next["plan_sha256"]})), "sync_plan_changed");
+        });
+    }
+}
+
+#[test]
+fn web_repair_marker_insertion_does_not_unlock_the_instance() {
+    let dir = Scratch::new("instance-marker");
+    template_site(&dir);
+    with_run(|run| {
+        define(run, &dir);
+        cmd(run, "web.template_instance", json!({"template": "Templates/main.dwt", "path": "page.html"}));
+        cmd(run, "web.save", json!({}));
+        cmd(run, "web.insert_fragment", json!({"parent": "#lead", "index": 0, "fragment": "<!-- ordinary note -->"}));
+        let before = source(run);
+        for fragment in ["<!-- InstanceEnd -->", "<!-- InstanceEndEditable -->", "<!-- InstanceBeginEditable name=\"nested\" -->"] {
+            let code = refused(run, "web.insert_fragment", json!({"parent": "#lead", "index": 0, "fragment": fragment}));
+            assert_eq!(code, "template_edit_in_locked_region");
+            assert_eq!(run.ops().last().unwrap()["detail"]["template"], "Templates/main.dwt");
+            assert_eq!(source(run), before);
+            let link = key_of_tag(run, "link");
+            assert_eq!(refused(run, "web.remove_attribute", json!({"key": link, "name": "rel"})), "template_edit_in_locked_region");
+        }
+    });
+}
+
+#[test]
+fn web_repair_open_bom_survives_move_and_save_and_detects_external_changes() {
+    let dir = Scratch::new("open-bom");
+    let page = "\u{feff}<!DOCTYPE html><html><head><title>x</title></head><body><img alt=\"photo\" src=\"photo.png\"></body></html>";
+    let index = dir.write("site/index.html", page.as_bytes());
+    dir.write("site/photo.png", b"picture");
+    with_run(|run| {
+        cmd(run, "web.open", json!({"path": s(&index)}));
+        define(run, &dir);
+        let moved = cmd(run, "web.move_file", json!({"from": "photo.png", "to": "cover.png"}));
+        assert_eq!(moved["receipt"]["complete"], true, "{moved}");
+        let expected = page.replace("photo.png", "cover.png");
+        assert_eq!(dir.read("site/index.html"), expected);
+        assert_eq!(source(run), expected.trim_start_matches('\u{feff}'));
+        cmd(run, "web.save", json!({}));
+        assert_eq!(dir.read("site/index.html"), expected);
+        dir.write("site/index.html", expected.trim_start_matches('\u{feff}').as_bytes());
+        assert_eq!(refused(run, "web.move_file", json!({"from": "cover.png", "to": "final.png"})), "document_changed_on_disk");
+        assert_eq!(dir.read("site/cover.png"), "picture");
+    });
+}
