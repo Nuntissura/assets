@@ -56,7 +56,7 @@ pub(super) const ROWS: &[CommandEntry] = &[
     entry("page.rename", "rename_page", "Rename page spread", false, true, &[PAGE, NAME]),
     entry("page.resize", "resize_page", "Page size", false, true, &[PAGE, WIDTH, HEIGHT]),
     entry("page.delete", "delete_page", "Delete page", false, true, &[PAGE]),
-    entry("document.open", "open_path / open_bytes / expect_on_disk", "Open document", false, false, &[]),
+    entry("document.open", "open_path / open_bytes / expect_on_disk / set_revision_budget", "Open document", false, false, &[]),
     entry("document.import", "open_import / open_import_detailed", "Open and convert to native", false, false, &[]),
     entry("document.reopen", "reopen_bytes / reopen_path", "Reopen saved document", false, false, &[]),
     // Lane SMB-DS-VARIABLES-AUTHOR-1 (lead ruling P3): save_to_with_entry writes a pruned copy of one entry.
