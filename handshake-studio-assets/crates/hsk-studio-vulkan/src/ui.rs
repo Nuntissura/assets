@@ -1541,10 +1541,7 @@ fn instance_bytes(i: &Instance) -> Vec<u8> {
 impl Drop for UiPass {
     fn drop(&mut self) {
         let core = Arc::clone(&self.core);
-        // SAFETY: wait idle, then destroy every object this pass created; the Core outlives it (Arc).
-        unsafe {
-            let _ = core.device.device_wait_idle();
-        }
+        core.wait_idle_for_teardown();
         for t in [self.glyph.take(), self.icon.take(), self.dummy.take()].into_iter().flatten() {
             let mut t = t;
             t.destroy(&core);

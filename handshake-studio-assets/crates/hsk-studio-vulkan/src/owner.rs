@@ -324,7 +324,7 @@ impl Drop for Core {
         // (VUID-vkDestroyInstance-instance-00629). Messages from instance destruction reach the messenger chained
         // into the instance create info.
         unsafe {
-            let _ = self.device.device_wait_idle();
+            self.wait_idle_for_teardown();
             self.device.destroy_device(None);
             if let Some((utils, m)) = self.messenger.take() {
                 utils.destroy_debug_utils_messenger(m, None);
@@ -336,6 +336,17 @@ impl Drop for Core {
 }
 
 impl Core {
+    /// Asset-local final teardown retains ownership beyond the operation timeout. An uncertain error never
+    /// authorizes destruction; only completed work or observed device loss does. This can block final Drop.
+    pub(crate) fn wait_idle_for_teardown(&self) {
+        loop {
+            // SAFETY: this legacy owner controls the device and queue; no host-borrowed path calls this method.
+            match unsafe { self.device.device_wait_idle() } {
+                Ok(()) | Err(vk::Result::ERROR_DEVICE_LOST) => return,
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(1)),
+            }
+        }
+    }
     pub(crate) fn memory_type(&self, bits: u32, flags: vk::MemoryPropertyFlags) -> Option<u32> {
         (0..self.memory.memory_type_count.min(vk::MAX_MEMORY_TYPES as u32)).find(|&i| {
             let bit = 1u32.checked_shl(i).unwrap_or(0);
@@ -439,6 +450,38 @@ pub(crate) struct Submitter {
     /// Set by the first failed submit or wait: the command buffer may still be pending and the fence in flight, so
     /// every later `begin` returns this refusal instead of resetting them.
     poisoned: std::cell::Cell<Option<Refusal>>,
+    completion: CompletionState,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Submission {
+    #[default]
+    Idle,
+    Pending,
+    Uncertain,
+    DeviceLost,
+}
+
+#[derive(Default)]
+struct CompletionState(std::cell::Cell<Submission>);
+impl CompletionState {
+    fn submitted(&self, result: Result<(), Refusal>) {
+        self.0.set(match result {
+            Ok(()) => Submission::Pending,
+            Err(Refusal::DeviceLost) => Submission::DeviceLost,
+            Err(_) => Submission::Uncertain,
+        });
+    }
+    fn waited(&self, result: Result<(), Refusal>) {
+        match result {
+            Ok(()) => self.0.set(Submission::Idle),
+            Err(Refusal::DeviceLost) => self.0.set(Submission::DeviceLost),
+            Err(_) => {},
+        }
+    }
+    fn pending(&self) -> bool {
+        matches!(self.0.get(), Submission::Pending | Submission::Uncertain)
+    }
 }
 
 impl Submitter {
@@ -471,7 +514,7 @@ impl Submitter {
                     return Err(vk_refusal(e));
                 }
             };
-            Ok(Self { pool, cmd, fence, poisoned: std::cell::Cell::new(None) })
+            Ok(Self { pool, cmd, fence, poisoned: std::cell::Cell::new(None), completion: CompletionState::default() })
         }
     }
     /// Begins the command buffer (reset first).
@@ -503,6 +546,25 @@ impl Submitter {
     pub(crate) fn poisoned(&self) -> Option<Refusal> {
         self.poisoned.get()
     }
+    pub(crate) fn pending(&self) -> bool { self.completion.pending() }
+
+    /// Finalization of the legacy owned submitter may outlive its bounded operation wait. Never resets a pending
+    /// fence, retries a submit, or destroys resources to make a timeout appear settled.
+    fn drain_for_teardown(&self, core: &Core) {
+        while self.completion.pending() {
+            if self.completion.0.get() == Submission::Uncertain {
+                core.wait_idle_for_teardown();
+                self.completion.waited(Ok(()));
+            } else {
+                // SAFETY: retain the original fence, command buffer and all submitted resources during this wait.
+                let result = unsafe { core.device.wait_for_fences(&[self.fence], true, FENCE_TIMEOUT_NS) }.map_err(vk_refusal);
+                self.completion.waited(result);
+                if result.is_err() && self.completion.pending() {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            }
+        }
+    }
     fn submit_wait_inner(
         &self,
         core: &Core,
@@ -521,11 +583,14 @@ impl Submitter {
         // fence is unsignalled (reset after every wait).
         unsafe {
             core.device.end_command_buffer(self.cmd).map_err(vk_refusal)?;
-            core.device.queue_submit(core.queue, &[submit], self.fence).map_err(vk_refusal)?;
+            let submitted = core.device.queue_submit(core.queue, &[submit], self.fence).map_err(vk_refusal);
+            self.completion.submitted(submitted);
+            submitted?;
             let waited = core.device.wait_for_fences(&[self.fence], true, FENCE_TIMEOUT_NS);
             // Exercise a failed wait without putting a real pending operation at risk on the regression path.
             #[cfg(test)]
             let waited = if waited.is_ok() && tests::TIMEOUT_NEXT_WAIT.replace(false) { Err(vk::Result::TIMEOUT) } else { waited };
+            self.completion.waited(waited.map_err(vk_refusal));
             match waited {
                 Ok(()) => core.device.reset_fences(&[self.fence]).map_err(vk_refusal),
                 Err(vk::Result::TIMEOUT) => Err(Refusal::FenceTimeout),
@@ -534,6 +599,7 @@ impl Submitter {
         }
     }
     pub(crate) fn destroy(&mut self, core: &Core) {
+        self.drain_for_teardown(core);
         // SAFETY: the device is idle for this pool (every submit was waited on).
         unsafe {
             core.device.destroy_fence(self.fence, None);
@@ -632,6 +698,8 @@ pub const PANE_FORMAT: &str = "R8G8B8A8_UNORM";
 pub struct Owner {
     core: Arc<Core>,
     submit: Submitter,
+    /// A read/write copy whose original submission has not positively settled. No Arc back to Core.
+    pending_staging: Option<HostBuffer>,
     panes: Vec<Option<Pane>>,
     info: DeviceInfo,
     layers: LayerReport,
@@ -919,7 +987,7 @@ impl Owner {
         // From here a failure drops `core`, whose Drop destroys device, messenger and instance and resets the owner
         // flag.
         let submit = Submitter::new(&core).map_err(|e| (e, None))?;
-        Ok(Self { core, submit, panes: Vec::new(), info, layers, generation: 1, extensions, validation })
+        Ok(Self { core, submit, pending_staging: None, panes: Vec::new(), info, layers, generation: 1, extensions, validation })
     }
 
     pub fn device_info(&self) -> &DeviceInfo {
@@ -964,6 +1032,7 @@ impl Owner {
     }
 
     fn write_pane(&mut self, pane: PaneId, source: PaneWrite<'_>) -> Result<(), Refusal> {
+        if let Some(refusal) = self.poisoned() { return Err(refusal); }
         let (image, width, height, layout) = {
             let p = self.pane(pane)?;
             (p.image, p.width, p.height, p.layout)
@@ -975,7 +1044,10 @@ impl Owner {
                     return Err(Refusal::InvalidBuffer);
                 }
                 let mut buf = HostBuffer::new(&self.core, len, vk::BufferUsageFlags::TRANSFER_SRC)?;
-                buf.write(bytes)?;
+                if let Err(refusal) = buf.write(bytes) {
+                    buf.destroy(&self.core);
+                    return Err(refusal);
+                }
                 Some(buf)
             }
             PaneWrite::Clear(_) => None,
@@ -1042,7 +1114,9 @@ impl Owner {
             );
             self.submit.submit_wait(core, &[], &[])
         })();
-        if let Some(buf) = staging.as_mut() {
+        if self.submit.pending() {
+            self.pending_staging = staging.take();
+        } else if let Some(mut buf) = staging.take() {
             buf.destroy(core);
         }
         result?;
@@ -1154,10 +1228,12 @@ impl GpuClientPort for Owner {
     }
 
     fn release_pane(&mut self, pane: PaneId) -> Result<(), Refusal> {
-        let p = self.panes.get_mut(pane.0 as usize).and_then(Option::take).ok_or(Refusal::InvalidPane)?;
-        // SAFETY: every submit that used the pane was waited on; a presenter blits only inside its own waited submit.
+        if self.submit.pending() { return Err(self.poisoned().unwrap_or(Refusal::FenceTimeout)); }
+        let slot = self.panes.get_mut(pane.0 as usize).filter(|p| p.is_some()).ok_or(Refusal::InvalidPane)?;
+        // SAFETY: leave the pane owned on a refused wait. A successful wait covers the presenter too.
         unsafe {
-            let _ = self.core.device.device_wait_idle();
+            self.core.device.device_wait_idle().map_err(vk_refusal)?;
+            let p = slot.take().ok_or(Refusal::InvalidPane)?;
             self.core.device.destroy_image_view(p.view, None);
             self.core.device.destroy_image(p.image, None);
             self.core.device.free_memory(p.memory, None);
@@ -1178,6 +1254,7 @@ impl GpuClientPort for Owner {
     }
 
     fn read_pane(&mut self, pane: PaneId) -> Result<Vec<u8>, Refusal> {
+        if let Some(refusal) = self.poisoned() { return Err(refusal); }
         let (image, width, height, layout) = {
             let p = self.pane(pane)?;
             (p.image, p.width, p.height, p.layout)
@@ -1203,7 +1280,11 @@ impl GpuClientPort for Owner {
             self.submit.submit_wait(core, &[], &[])?;
             Ok(buf.read())
         })();
-        buf.destroy(core);
+        if self.submit.pending() {
+            self.pending_staging = Some(buf);
+        } else {
+            buf.destroy(core);
+        }
         result
     }
 }
@@ -1211,10 +1292,12 @@ impl GpuClientPort for Owner {
 impl Drop for Owner {
     fn drop(&mut self) {
         let core = Arc::clone(&self.core);
+        self.submit.drain_for_teardown(&core);
+        core.wait_idle_for_teardown();
+        if let Some(mut buf) = self.pending_staging.take() { buf.destroy(&core); }
         // SAFETY: wait idle, then destroy every pane and the submitter; the Core (device, instance) drops after the
         // last presenter.
         unsafe {
-            let _ = core.device.device_wait_idle();
             for p in self.panes.drain(..).flatten() {
                 core.device.destroy_image_view(p.view, None);
                 core.device.destroy_image(p.image, None);
@@ -1266,6 +1349,32 @@ mod tests {
 
     #[test]
     fn readback_copy_timeout_retains_staging() { copy_timeout(true); }
+
+    #[test]
+    fn pending_copy_stays_owned_after_timeout_or_uncertain_wait() {
+        let state = CompletionState::default();
+        state.submitted(Ok(()));
+        for refusal in [Refusal::FenceTimeout, Refusal::Vk(-13), Refusal::OutOfMemory] {
+            state.waited(Err(refusal));
+            assert!(state.pending(), "a refused wait cannot authorize staging release");
+        }
+        state.waited(Ok(()));
+        assert!(!state.pending(), "only observed completion authorizes ordinary release");
+    }
+
+    #[test]
+    fn failed_submit_is_uncertain_until_idle_or_actual_device_loss() {
+        let state = CompletionState::default();
+        state.submitted(Err(Refusal::OutOfMemory));
+        assert_eq!(state.0.get(), Submission::Uncertain);
+        state.waited(Err(Refusal::FenceTimeout));
+        assert!(state.pending());
+        state.waited(Err(Refusal::DeviceLost));
+        assert_eq!(state.0.get(), Submission::DeviceLost);
+        assert!(!state.pending());
+        state.submitted(Err(Refusal::DeviceLost));
+        assert!(!state.pending());
+    }
 
     /// F1 (no device): only the loader's forced-disabled note is an expected loader note; any other general
     /// warning, and every validation or performance warning, counts as a warning; errors stay errors.
