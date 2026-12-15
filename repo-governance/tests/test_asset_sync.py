@@ -271,6 +271,21 @@ class DeviceSynchronization(unittest.TestCase):
         self.write("unrelated.txt", "private staged work\n")
         self.git("add", "unrelated.txt")
         unrelated = self.git("ls-files", "-s", "unrelated.txt")
+        if sys.platform != "win32":
+            head = self.git("rev-parse", "HEAD")
+            files = [self.root / path for path in (
+                catalog.INDEX, catalog.SKILL + "/references/assets-index.yaml", "assets/example/src/lib.rs",
+                "unrelated.txt", ".git/index", ".local/asset-publication/latest.json",
+            )] + [self.installed / "references/assets-index.yaml"]
+            original = {path: path.read_bytes() for path in files}
+            self.assertTrue(original[self.root / catalog.INDEX].endswith(draft))
+            with self.assertRaisesRegex(ValueError, "exclusive catalog adoption is unavailable on this platform"):
+                sync.before_use(self.root, [self.installed], str(self.remote))
+            self.assertEqual(self.git("rev-parse", "HEAD"), head)
+            for path, data in original.items():
+                self.assertEqual(path.read_bytes(), data, str(path))
+            self.assertFalse((self.root / ".git/index.lock").exists())
+            return
         result = sync.before_use(self.root, [self.installed], str(self.remote))
         self.assertEqual(result["local_catalog"], "UNPUBLISHED")
         self.assertEqual(self.git("rev-parse", "HEAD").decode().strip(), revision)
