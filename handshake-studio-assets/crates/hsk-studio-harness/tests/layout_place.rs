@@ -134,6 +134,18 @@ fn losses(r: &Value) -> Vec<String> {
     r["loss"].as_array().unwrap().iter().map(|l| l["code"].as_str().unwrap().to_owned()).collect()
 }
 
+#[test]
+fn board_repair_profile_keeps_frame_placement_without_an_intermediate_menu_read() {
+    let s = Scratch::new("layout-profile");
+    let mut v = layout(1);
+    assert!(!v.menu_profile().flags.contains("pixel_canvas"));
+    let path = write(&s.0.join("asset.png"), &png(32, 24, RED));
+    let placed = place(&mut v, &path, "embedded", "page-1", [10.0, 10.0, 32.0, 24.0], json!({})).unwrap();
+    v.delete_layer(placed["layer_id"].as_str().unwrap()).unwrap();
+    assert_eq!(layers(&v), 0);
+    assert!(v.menu_profile().flags.contains("pixel_canvas"));
+}
+
 /// Steps print 48 and 51, deck 42: an embedded 64 x 48 picture placed into a frame on page 1 is drawn by
 /// the layout PDF inside the frame and clipped to it (fill proportionally overflows the frame's sides);
 /// two exports are byte-identical, and save, reopen, export gives the same bytes.

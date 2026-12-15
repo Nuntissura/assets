@@ -94,6 +94,19 @@ fn embedded(v: &mut Viewer, s: &Scratch, name: &str, rgb: [u8; 3], x: f64, y: f6
     v.place_asset(&hero, PlacementKind::Embedded, &PlaceOptions { x: Some(x), y: Some(y), ..PlaceOptions::default() }).unwrap_or_else(|e| panic!("{e}"))
 }
 
+#[test]
+fn board_repair_profile_keeps_the_first_placed_raster_after_delete() {
+    let s = Scratch::new("profile-placement");
+    let mut v = Viewer::new(Prefer::Cpu);
+    v.new_document(&NewDocument::new(DocumentProfile::Vector, Some((64.0, 64.0))), None).unwrap();
+    assert!(!v.menu_profile().flags.contains("pixel_canvas"));
+    let placed = embedded(&mut v, &s, "hero.png", HERO, 3.0, 5.0);
+    assert!(v.menu_profile().flags.contains("pixel_canvas"));
+    v.delete_layer(placed["layer_id"].as_str().unwrap()).unwrap();
+    assert_eq!(layers(&v), 0);
+    assert!(v.menu_profile().flags.contains("pixel_canvas"));
+}
+
 /// Steps photo-retouch 83 (embedded variant) and vector-brand 54: a second picture placed into the document is a
 /// placed-asset layer, one named undo step, and it survives save and reopen with its source, so it transforms
 /// again from the source after the reopen.
