@@ -77,5 +77,5 @@ pub use pdf_edit::{
 pub use syntax::ObjRef;
 pub use vector_read::{
     GRADIENT_SAMPLES, MAX_VECTOR_ELEMENTS, MAX_VECTOR_FONT_BYTES, MAX_VECTOR_ITEMS, MAX_VECTOR_PAGES, VectorColour, VectorDocument, VectorEl, VectorFont, VectorGlyph,
-    VectorIcc, VectorItem, VectorLayer, VectorMode, VectorNote, VectorPage, VectorPaint, VectorSpace, VectorStroke, read_vector_document, read_vector_pages,
+    VectorIcc, VectorItem, VectorLayer, VectorMode, VectorNote, VectorPage, VectorPaint, VectorSpace, VectorStroke, read_vector_document, read_vector_document_per_glyph, read_vector_pages,
 };

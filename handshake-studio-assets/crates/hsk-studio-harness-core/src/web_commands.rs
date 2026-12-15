@@ -51,8 +51,8 @@
 //! The site (module `web_site`, its manual): `web.export_recipe` `documents` is `open` (default: the open document,
 //! as above) or `site` (every document of the site's walk from its source, the files they and their style sheets
 //! reach, a `documents` list in the manifest); `web.site_report` reports broken links, orphaned files, external links,
-//! missing alternative text and untitled documents; `web.move_file` moves one file and rewrites every reference to it
-//! as one receipted transaction. The site export, `web.move_file`, `web.publish` and the site writers of lane
+//! missing alternative text and untitled documents; `web.move_file` moves one file and rewrites its resolvable references
+//! in one receipted transaction. Denied spellings naming the file require review before a move (web_site). The site export, `web.move_file`, `web.publish` and the site writers of lane
 //! SMB-WEB-SITE-2 hold the site-level lock `<local_root>/.studio-site.lock` (contention refuses `site_locked` naming
 //! the holder, never waits); the reads (`web.site_report`, a `web.synchronize` review) take no lock. The site-wide
 //! commands (`web_site::ADMITTED`: `web.export`, `web.publish`, `web.site_report`, `web.move_file`, `web.change_link`,
@@ -377,7 +377,8 @@ impl WebHost {
             }
             "web.move_file" => {
                 let (from, to) = self.move_checks(&p)?;
-                self.admitted(Action::Edit, web_site::JobOn::Site, ctx, cancel, |host| host.move_file(&from, &to, ctx, cancel))
+                let reviewed = p.opt_text("denied_sha256")?;
+                self.admitted(Action::Edit, web_site::JobOn::Site, ctx, cancel, |host| host.move_file(&from, &to, reviewed, ctx, cancel))
             }
             "web.verify" => self.verify(&p, cancel),
             "web.preview" => {

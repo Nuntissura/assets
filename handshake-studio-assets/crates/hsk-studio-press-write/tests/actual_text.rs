@@ -1,9 +1,9 @@
 //! Lane SMB-TYPE-CHARACTER-ATTRIBUTES-1, review F2 + lead ruling: a glyph run inside an `/ActualText` span
-//! (press-write `begin_actual_text` / `end_actual_text`) reads back with that text on every glyph of the span
+//! (press-write `begin_actual_text` / `end_actual_text`) in compatibility mode reads back with that text on every glyph of the span
 //! (press-read `VectorGlyph::actual_text`), its /ToUnicode untouched; a PDF without ActualText reads exactly
 //! as before.
 use hsk_studio_accord::CancellationToken;
-use hsk_studio_press_read::{Limits, VectorItem, VectorNote, read_vector_document};
+use hsk_studio_press_read::{Limits, VectorItem, VectorNote, read_vector_document, read_vector_document_per_glyph};
 use hsk_studio_press_write::{Colour, ExportOptions, PageSpec, PdfExport};
 
 /// Inter Regular (OFL). `H` = gid 161 (740/1000 em), `i` = gid 679 (237).
@@ -26,7 +26,7 @@ fn pdf(actual: Option<&str>) -> Vec<u8> {
 
 /// (unicode, actual text, x, y) of every drawn glyph.
 fn read(bytes: &[u8]) -> Vec<(Option<String>, Option<String>, f64, f64)> {
-    let doc = read_vector_document(bytes, 1 << 24, &CancellationToken::default()).unwrap();
+    let doc = read_vector_document_per_glyph(bytes, 1 << 24, &CancellationToken::default()).unwrap();
     doc.pages[0]
         .items
         .iter()
@@ -41,6 +41,36 @@ fn read(bytes: &[u8]) -> Vec<(Option<String>, Option<String>, f64, f64)> {
 fn glyphs_inside_an_actual_text_span_carry_its_text() {
     let g = read(&pdf(Some("Stra\u{df}e")));
     assert_eq!(g.iter().map(|x| (x.0.as_deref(), x.1.as_deref())).collect::<Vec<_>>(), [(Some("H"), Some("Stra\u{df}e")), (Some("i"), Some("Stra\u{df}e")), (Some("H"), None)]);
+}
+
+#[test]
+fn a_replacement_round_trips_once_without_changing_unicode_or_geometry() {
+    let bytes = pdf(Some("Stra\u{df}e"));
+    let legacy = read(&bytes);
+    let doc = read_vector_document(&bytes, bytes.len(), &CancellationToken::default()).unwrap();
+    let mut extracted = String::new();
+    let mut count = 0;
+    for item in &doc.pages[0].items {
+        if let VectorItem::Draw { glyph: Some(g), .. } = item {
+            let (unicode, _, x, y) = &legacy[count];
+            assert_eq!((&g.unicode, g.matrix[4], g.matrix[5]), (unicode, *x, *y));
+            extracted.push_str(g.extraction_text().unwrap());
+            count += 1;
+        }
+    }
+    assert_eq!(count, 3);
+    assert_eq!(extracted, "Stra\u{df}eH");
+}
+
+#[test]
+fn nested_marks_and_adjacent_equal_replacements_preserve_boundaries() {
+    let bytes = raw("BT /F1 12 Tf 10 100 Td /Span <</ActualText (a)>> BDC (H) Tj /P BMC (i) Tj EMC EMC /Span <</ActualText (a)>> BDC (Hi) Tj EMC (H) Tj ET");
+    let doc = read_vector_document(&bytes, bytes.len(), &CancellationToken::default()).unwrap();
+    let text: Vec<_> = doc.pages[0].items.iter().filter_map(|item| match item {
+        VectorItem::Draw { glyph: Some(g), .. } => g.extraction_text(),
+        _ => None,
+    }).collect();
+    assert_eq!(text, ["a", "", "a", "", "H"]);
 }
 
 #[test]

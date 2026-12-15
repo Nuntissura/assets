@@ -2,13 +2,13 @@
 //! [STU-WEB-113] to [STU-WEB-120], [STU-WEB-127], [STU-WEB-131]), run by `Run::web_command`, module
 //! `crate::harness::web_commands`. Lane SMB-WEB-SITE-1 ([STU-WEB-118], [STU-WEB-121]): `web.site_report` (no
 //! parameters; the site's link graph as typed report rows), `web.move_file` (`from`, `to`: root-relative paths of one
-//! file; every referring document rewritten in one receipted transaction) and the recipe's `documents` (`open` |
+//! file; optional denied_sha256 acknowledges reviewed stale references in the move receipt) and the recipe's `documents` (`open` |
 //! `site`). No spec command id is verified for the two new rows; they follow this file's `web.*` naming and are
 //! recorded for the command contract. Typed refusals (manual: module `web_commands::web_site`): every site-wide row
 //! `no_site`, `site_locked` (naming the holder), `overloaded`, `canceled`, `stale_revision`, `job_resource_invalid`,
 //! `site_too_many_files`, `site_too_deep`, `site_too_large`, `site_too_many_references`; the site export also
 //! `output_inside_site`, `entry_document_missing`, `document_unreadable`, `asset_missing`, `asset_denied`;
-//! `web.move_file` also `move_outside_site`, `path_invalid`, `move_target_exists`, `move_case_only`,
+//! `web.move_file` also `move_denied_references`, `move_plan_changed`, `move_plan_invalid`, `move_outside_site`, `path_invalid`, `move_target_exists`, `move_case_only`,
 //! `move_source_missing`, `move_reserved_file`, `move_site_record`, `move_kind_changes`, `move_open_package`,
 //! `document_unsaved`, `document_changed_on_disk`, `document_unreadable`, `reference_not_rewritable`,
 //! `move_rewrite_unverified`, `move_failed` (with the receipt). Both exports also `export_manifest_too_large` (a
@@ -98,7 +98,7 @@ pub(super) const ROWS: &[CommandEntry] = &[
     entry("web.media", "web_command", "Media Queries", false, false, &[]),
     entry("web.assets", "web_command", "Asset References", false, false, &[]),
     entry("web.site_report", "web_command", "Site Report", false, false, &[]),
-    entry("web.move_file", "web_command", "Move File", false, false, &[p("from", ValueType::String), p("to", ValueType::String)]),
+    entry("web.move_file", "web_command", "Move File", false, false, &[p("from", ValueType::String), p("to", ValueType::String), p("denied_sha256", ValueType::String).opt()]),
     // Lane SMB-WEB-SITE-2 (module docs of `web_commands::web_site`).
     entry("web.change_link", "web_command", "Change Link Sitewide", false, false, &[p("from", ValueType::String), p("to", ValueType::String)]),
     entry("web.template_regions", "web_command", "Template Regions", false, false, &[PATH]),

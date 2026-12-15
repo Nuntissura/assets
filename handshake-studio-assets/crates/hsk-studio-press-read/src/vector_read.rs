@@ -115,9 +115,18 @@ pub struct VectorGlyph {
     /// dict of the page walk; [`read_vector_document`] only). Bounded at 4096 chars (`MAX_ACTUAL_TEXT_CHARS`): a longer
     /// value is cut there, ends with U+FFFD and notes the page [`VectorNote::ActualTextTruncated`].
     /// Recording stops with [`VectorNote::Budget`] before another copy would exceed 1 MiB across pages.
+    /// The default reader emits the replacement on the first drawn glyph and Some("") on
+    /// continuations to suppress their original text. None means ordinary Unicode applies.
     pub actual_text: Option<String>,
     /// Glyph space (1000 units per em) to user space.
     pub matrix: [f64; 6],
+}
+
+impl VectorGlyph {
+    /// Concatenate in drawing order with the default reader to preserve adjacent equal spans.
+    pub fn extraction_text(&self) -> Option<&str> {
+        self.actual_text.as_deref().or(self.unicode.as_deref())
+    }
 }
 
 /// A font glyphs were drawn with.
@@ -264,6 +273,7 @@ struct Recorder<'c> {
     /// Open marked content: its `/ActualText`, if any (innermost last).
     actual_stack: Vec<Option<&'c str>>,
     actual_text_bytes: usize,
+    per_glyph: bool,
     /// Inside a Type 3 glyph procedure (its drawing consumes no walk events).
     type3: u32,
 }
@@ -456,8 +466,10 @@ impl Recorder<'_> {
         // Charge only painted glyphs, after path admission and before allocating their owned text.
         let mut glyph = glyph;
         if let Some(info) = &mut glyph
-            && let Some(text) = self.actual_stack.iter().rev().find_map(|value| *value)
+            && let Some(value) = self.actual_stack.iter_mut().rev().flatten().next()
         {
+            // Keep the frame present until EMC, even when it shadows an enclosing span.
+            let text = if self.per_glyph { *value } else { std::mem::take(value) };
             let Some(total) = self.actual_text_bytes.checked_add(text.len()).filter(|n| *n <= MAX_VECTOR_ACTUAL_TEXT_BYTES) else {
                 self.full = true;
                 self.notes.insert(VectorNote::Budget);
@@ -609,18 +621,28 @@ fn rect(r: hayro_interpret::hayro_syntax::object::Rect) -> [f64; 4] {
 /// Every page of `pdf` as recorded vector content (module docs), without source colours or
 /// layers (see [`read_vector_document`]).
 pub fn read_vector_pages(pdf: &[u8], max_bytes: usize, cancel: &CancellationToken) -> Result<Vec<VectorPage>> {
-    read(pdf, max_bytes, None, cancel).map(|d| d.pages)
+    read(pdf, max_bytes, None, false, cancel).map(|d| d.pages)
 }
 
 /// [`read_vector_pages`] plus fonts, source colours, layers and profiles (module docs).
 pub fn read_vector_document(pdf: &[u8], max_bytes: usize, cancel: &CancellationToken) -> Result<VectorDocument> {
+    document(pdf, max_bytes, false, cancel)
+}
+
+/// Compatibility reader for callers requiring a copy of the full replacement on each glyph.
+/// Each copy consumes the same aggregate budget, so a long span can stop recording early.
+pub fn read_vector_document_per_glyph(pdf: &[u8], max_bytes: usize, cancel: &CancellationToken) -> Result<VectorDocument> {
+    document(pdf, max_bytes, true, cancel)
+}
+
+fn document(pdf: &[u8], max_bytes: usize, per_glyph: bool, cancel: &CancellationToken) -> Result<VectorDocument> {
     if pdf.len() > max_bytes {
         return Err(PressError::InputLimit("vector_read"));
     }
     cancel.check().map_err(|_| PressError::Canceled)?;
     let sources = read_sources(pdf, cancel);
     cancel.check().map_err(|_| PressError::Canceled)?;
-    let mut doc = read(pdf, max_bytes, Some(sources.as_ref()), cancel)?;
+    let mut doc = read(pdf, max_bytes, Some(sources.as_ref()), per_glyph, cancel)?;
     if let Some(s) = sources {
         doc.layers = s.layers;
         doc.profiles = s.profiles;
@@ -657,7 +679,7 @@ fn settle(rec: &mut Recorder<'_>) {
 
 /// `sources`: `None` reads without a walk ([`read_vector_pages`]); `Some(None)` is a walk that
 /// failed (every page noted [`VectorNote::StructureNotRead`]).
-fn read(pdf: &[u8], max_bytes: usize, sources: Option<Option<&DocSource>>, cancel: &CancellationToken) -> Result<VectorDocument> {
+fn read(pdf: &[u8], max_bytes: usize, sources: Option<Option<&DocSource>>, per_glyph: bool, cancel: &CancellationToken) -> Result<VectorDocument> {
     if pdf.len() > max_bytes {
         return Err(PressError::InputLimit("vector_read"));
     }
@@ -709,6 +731,7 @@ fn read(pdf: &[u8], max_bytes: usize, sources: Option<Option<&DocSource>>, cance
                     mark_stack: Vec::new(),
                     actual_stack: Vec::new(),
                     actual_text_bytes,
+                    per_glyph,
                     type3: 0,
                 };
                 interpret_page(page, &mut ctx, &mut rec);

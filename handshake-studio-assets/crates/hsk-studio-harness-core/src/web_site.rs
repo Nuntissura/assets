@@ -42,7 +42,7 @@
 //!   refuses `asset_missing` before anything is written. The output must lie outside the site
 //!   (`output_inside_site`). A manifest over 1 MiB (what publish and verify read back) refuses
 //!   `export_manifest_too_large` before the first write, in both modes.
-//! - **`web.move_file`** `{from, to}` (root-relative paths of one file): one transaction with a receipt. Refused
+//! - **`web.move_file`** `{from, to, denied_sha256?}` (root-relative paths of one file): one transaction with a receipt. Refused
 //!   while the open document has unsaved edits (`document_unsaved`) or its file changed on disk
 //!   (`document_changed_on_disk`). `to` is compared case-folded with the walk: a folder of `to` that is a link or
 //!   junction in any letter case refuses `move_outside_site`, a folder that exists in another letter case is used in
@@ -120,7 +120,10 @@
 //!   in any spelling: exact, another letter case or percent-encoded. A spelling the engine denies before the site sees
 //!   it (`%2E`, `%2F`, `%5C`: `ambiguous_path`) whose own bytes name the moved file is never rewritten: it is listed in
 //!   the receipt as `left_denied` (`document`, `line`, `reference`, `reason`) and the receipt says `complete=false`
-//!   (lead ruling F7). A template or library item cannot be moved (`move_template_or_library_item`: instances name them
+//!   (lead ruling F7). If such references exist, the default is to refuse before writing
+//!   (`move_denied_references`). Review `detail.left_denied` and repair the source, or explicitly pass the
+//!   returned `denied_sha256` to leave those references stale. The hash binds both paths, the site, link base, references,
+//!   and source documents. Recheck a changed plan. A template or library item cannot be moved (`move_template_or_library_item`: instances name them
 //!   by root path in comments). Reversibility: the move receipt names every changed range with the reference before
 //!   and after; a reverse move writes the canonical spelling, so it restores the bytes only when every reference was
 //!   spelled exactly (`a_site_reports_exports_and_moves_as_one_link_graph`).
@@ -1544,7 +1547,7 @@ impl WebHost {
     }
 
     /// `web.move_file` (module docs), after [`Self::move_checks`].
-    pub(super) fn move_file(&mut self, from: &str, to: &str, ctx: &CommandContext, cancel: &CancellationToken) -> R<Value> {
+    pub(super) fn move_file(&mut self, from: &str, to: &str, reviewed: Option<&str>, ctx: &CommandContext, cancel: &CancellationToken) -> R<Value> {
         let (site, root) = self.site_root()?;
         let (from, to) = (from.to_string(), to.to_string());
         if let Some(package) = self.package.as_deref().map(resolved)
@@ -1581,6 +1584,18 @@ impl WebHost {
         let moved_files = set.files.moved(&from, &to);
         let planned = rewrites(&set, &moved_files, &from, &to, site.link_base, true, cancel)?;
         let left = left_denied(&set, &from);
+        if !left.is_empty() || reviewed.is_some() {
+            let documents: Vec<_> = set.sources.iter().map(|s| (&s.id, s.doc.sha256_hex())).collect();
+            let review = (&site.site_id, site.link_base, &from, &to, &left, documents);
+            let digest = sha256_hex(&serde_json::to_vec(&review).map_err(|_| No("move_plan_invalid", bounded(&from), None))?);
+            if left.is_empty() || reviewed != Some(digest.as_str()) || left.len() == MAX_ROWS {
+                let code = if reviewed.is_some() { "move_plan_changed" } else { "move_denied_references" };
+                return Err(No(code, bounded(&from), Some(json!({
+                    "from": from, "to": to, "site_relative_link_base": site.link_base, "left_denied": left, "complete": false,
+                    "denied_sha256": (!left.is_empty() && left.len() < MAX_ROWS).then_some(digest),
+                }))));
+            }
+        }
         let unscanned = not_scanned(&set);
         cancel.check().map_err(|_| No("canceled", String::new(), None))?;
         // The receipt: per changed file, every change with its byte ranges before and after.

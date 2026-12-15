@@ -190,20 +190,9 @@ fn extracted(pdf: &Path) -> String {
     let bytes = std::fs::read(pdf).unwrap();
     let doc = read_vector_document(&bytes, 1 << 26, &CancellationToken::default()).unwrap();
     let mut out = String::new();
-    let mut span: Option<String> = None;
     for i in &doc.pages[0].items {
         let VectorItem::Draw { glyph: Some(g), .. } = i else { continue };
-        match &g.actual_text {
-            Some(t) if span.as_ref() == Some(t) => {}
-            Some(t) => {
-                out.push_str(t);
-                span = Some(t.clone());
-            }
-            None => {
-                out.push_str(g.unicode.as_deref().unwrap_or("\u{fffd}"));
-                span = None;
-            }
-        }
+        out.push_str(g.extraction_text().unwrap_or("\u{fffd}"));
     }
     out.chars().filter(|c| !c.is_whitespace()).collect()
 }
