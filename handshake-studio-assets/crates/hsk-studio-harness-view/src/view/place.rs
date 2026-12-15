@@ -44,6 +44,8 @@
 //! - [`Viewer::move_content`] (`transform.move`): a translation by `dx`, `dy`; on a pixel layer whole pixels
 //!   only (an exact copy, `move_not_whole_pixels` otherwise).
 //! - [`Viewer::reset_transform`] (`transform.reset`): a placed layer back to its transform as placed.
+//!   Move, free transform and reset refuse a change that would break a retained smart filter. A liquify mesh
+//!   must still cover the new tile bounds clipped to the canvas (`parameter_invalid`).
 //! - [`Viewer::list_placements`] (`asset.list_placements`; `state_json()["placed"]` holds the same list with
 //!   the link states of the last check): every placement with its source, mode, transform and link state
 //!   ([STU-ASSET-007] `resolved`, `modified`, `missing`, `unauthorized`, `unsupported`; `embedded` when the
@@ -522,21 +524,21 @@ impl Viewer {
     /// ONE entry-only undo step named `op` (lane SMB-PS-FILTER-ADJUST-COMMANDS-1, the entry-edit helper of
     /// `view::raster_effects`): `edit` changes the records of the editable entry (it refuses an edit that changes
     /// nothing), Folio validates the result against the document, and the entry is committed with
-    /// `Run::set_tiles_and_entry` (no tile change), attributed to the viewer's run context. A refusal changes nothing.
+    /// `Run::set_entry_step`, attributed to the viewer's run context. A refusal changes nothing.
     /// The result is `edit`'s value plus `revision`.
     pub(super) fn edit_raster_records(
         &mut self,
         op: &str,
-        layer_id: &str,
         edit: impl FnOnce(&mut StudioRasterRecords, &StudioDocument) -> Result<Value, CommandRefusal>,
     ) -> Result<Value, CommandRefusal> {
         let result = (|| -> Result<Value, CommandRefusal> {
+            let row = hsk_studio_harness_core::action::command(op).ok_or_else(|| CommandRefusal::new("unknown_command", json!({"command_id": op})))?;
             let doc = self.place_doc().map_err(command_refusal)?;
             let mut entry = self.editable_entry(&doc).map_err(command_refusal)?;
             let mut out = edit(&mut entry.records, &doc)?;
             folio::validate_raster_records(&entry.records, &doc, folio::Budget::default(), self.cancel, &crate::harness::TrustAll).map_err(|d| command_refusal(folio_refusal(&d)))?;
             let body = entry.to_bytes().map_err(command_refusal)?;
-            if !self.run.set_tiles_and_entry(op, layer_id, None, ENTRY, body) {
+            if !self.run.set_entry_step(row.command_id, None, ENTRY, body) {
                 return Err(command_refusal(self.run_refusal(op)));
             }
             out["revision"] = json!(self.revision_now());
@@ -615,6 +617,10 @@ impl Viewer {
         let snap = self.run.snapshot()?;
         let layer = snap.document().layers.iter().find(|l| l.layer_id == layer_id)?;
         let Payload::Raster { tiles } = &layer.payload else { return None };
+        self.tile_content_bounds(tiles)
+    }
+
+    fn tile_content_bounds(&self, tiles: &[TileRef]) -> Option<Rect> {
         let px = |l: &folio::Length| (l.value.is_finite() && l.value >= 1.0 && l.value <= 4096.0 && l.value.fract() == 0.0).then_some(l.value as u32);
         let (gw, gh) = (tiles.iter().filter_map(|t| px(&t.width)).max()?, tiles.iter().filter_map(|t| px(&t.height)).max()?);
         let mut union: Option<Rect> = None;
@@ -1140,6 +1146,12 @@ impl Viewer {
         self.place_reported("transform.reset", |v| v.transform_inner("transform.reset", layer_id, Edit::Reset))
     }
 
+    fn admit_transformed_stack(&self, layer_id: &str, entry: &Entry, tiles: &[TileRef]) -> Res<()> {
+        let Some(stack) = entry.records.layer(layer_id).and_then(|r| r.smart_filters.as_ref()) else { return Ok(()) };
+        super::raster_effects::admit_stack_bounds(layer_id, stack, self.tile_content_bounds(tiles))
+            .map_err(|r| PlaceRefusal::new(&r.code, r.detail.to_string()))
+    }
+
     fn transform_inner(&mut self, op: &str, layer_id: &str, change: Edit<'_>) -> Res<Value> {
         let doc = self.place_doc()?;
         // Lane SMB-LAYOUT-PLACE-1: the frame record places a graphic frame's pixels; moving the pixels alone
@@ -1185,6 +1197,7 @@ impl Viewer {
             Edit::Reset => Affine2::IDENTITY,
         };
         let new_tiles = self.resampled_tiles(layer_id, bounds, &pixels, delta, filter, None)?;
+        self.admit_transformed_stack(layer_id, &entry, &new_tiles)?;
         let count = new_tiles.len();
         if !self.run.set_tiles(op, layer_id, new_tiles) {
             return Err(self.run_refusal(op));
@@ -1217,6 +1230,7 @@ impl Viewer {
             return no("placed_source_size_mismatch", asset.source_id.clone());
         }
         let tiles = self.placement_tiles(layer_id, &image, transform, filter)?;
+        self.admit_transformed_stack(layer_id, &entry, &tiles)?;
         let count = tiles.len();
         if let Some(r) = entry.records.layers.iter_mut().find(|r| r.layer_id == layer_id) {
             r.placed_asset = Some(StudioPlacedAsset { source_id: asset.source_id.clone(), transform });

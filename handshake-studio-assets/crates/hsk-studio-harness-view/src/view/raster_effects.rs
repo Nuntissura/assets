@@ -12,7 +12,7 @@
 //! nothing.
 //!
 //! Steps (review F5, lead ruling 2026-11-13, option b): `effect.apply`, `update`, `reorder`, `toggle`, `remove` and
-//! `adjustment.edit` are ENTRY-ONLY steps (`Run::set_tiles_and_entry` without tiles): the session's history step, not a
+//! `adjustment.edit` are ENTRY-ONLY steps (`Run::set_entry_step`): the session's history step, not a
 //! document revision. They pass no chronicle provider and no CommitPort, the document revision stays as it was
 //! (test `effect_and_adjustment_edits_are_entry_only_steps_and_leave_the_revision`), and a package preview rendered
 //! for that revision is not marked stale by them (no preview-staleness mechanism is reachable from the viewer:
@@ -914,6 +914,9 @@ fn engine_op(kind: &StudioSmartFilterKind) -> Result<StackFilter, CommandRefusal
 }
 
 fn kind_tag(kind: &StudioSmartFilterKind) -> String {
+    if matches!(kind, StudioSmartFilterKind::Liquify { .. }) {
+        return "liquify".into();
+    }
     serde_json::to_value(kind).ok().and_then(|v| v["filter_kind"].as_str().map(str::to_owned)).unwrap_or_default()
 }
 
@@ -965,6 +968,15 @@ fn admit(layer: &str, op: &StackFilter, kind: &str, content: Option<&LayerConten
             }
         }
     }
+}
+
+/// A transform retains every entry, including ones a later toggle may enable.
+pub(super) fn admit_stack_bounds(layer: &str, stack: &StudioSmartFilterStack, bounds: Option<Rect>) -> Result<(), CommandRefusal> {
+    let content = LayerContent { plane: None, bounds };
+    for filter in &stack.filters {
+        admit(layer, &engine_op(&filter.params)?, &kind_tag(&filter.params), Some(&content))?;
+    }
+    Ok(())
 }
 
 fn rect_json(r: Rect) -> Value {
@@ -1119,7 +1131,7 @@ fn run(v: &mut Viewer, id: &str, params: &Map<String, Value>) -> Result<Value, C
         "effect.reorder" => {
             let (layer, instance) = (text(params, "layer")?, text(params, "instance")?);
             let to = opt_index(params, "to")?.ok_or_else(|| missing("to"))?;
-            v.edit_raster_records(id, &layer, |records, _| {
+            v.edit_raster_records(id, |records, _| {
                 let (stack, at) = entry_mut(records, &layer, &instance)?;
                 if to >= stack.filters.len() {
                     return Err(CommandRefusal::new("index_out_of_range", json!({"key": "to", "value": to, "count": stack.filters.len()})));
@@ -1135,7 +1147,7 @@ fn run(v: &mut Viewer, id: &str, params: &Map<String, Value>) -> Result<Value, C
         "effect.toggle" => {
             let (layer, instance) = (text(params, "layer")?, opt_text(params, "instance")?);
             let enabled = opt_flag(params, "enabled")?.ok_or_else(|| missing("enabled"))?;
-            v.edit_raster_records(id, &layer, |records, _| {
+            v.edit_raster_records(id, |records, _| {
                 let target = match &instance {
                     Some(i) => {
                         let (stack, at) = entry_mut(records, &layer, i)?;
@@ -1155,7 +1167,7 @@ fn run(v: &mut Viewer, id: &str, params: &Map<String, Value>) -> Result<Value, C
         }
         "effect.remove" => {
             let (layer, instance) = (text(params, "layer")?, text(params, "instance")?);
-            v.edit_raster_records(id, &layer, |records, _| {
+            v.edit_raster_records(id, |records, _| {
                 let (stack, at) = entry_mut(records, &layer, &instance)?;
                 stack.filters.remove(at);
                 tidy(records, &layer);
@@ -1184,7 +1196,7 @@ fn run(v: &mut Viewer, id: &str, params: &Map<String, Value>) -> Result<Value, C
             let a = adjustment(params)?;
             prepared(&a, OutputStage::default())?;
             let kind = adjustment_kind(&a);
-            v.edit_raster_records(id, &layer, |records, _| {
+            v.edit_raster_records(id, |records, _| {
                 let current = records
                     .layers
                     .iter_mut()
@@ -1274,7 +1286,7 @@ impl Viewer {
         let (block, defaulted) = decode_kind(&kind, &given_params, content.as_ref().and_then(|c| c.bounds))?;
         admit(&layer, &engine_op(&block)?, &kind, content.as_ref())?;
         drop(content);
-        self.edit_raster_records(OP, &layer, |records, doc| {
+        self.edit_raster_records(OP, |records, doc| {
             raster_layer(doc, &layer)?;
             let record = record_mut(records, &layer);
             let stack = record.smart_filters.get_or_insert_with(|| StudioSmartFilterStack { enabled: true, stack_mask: None, filters: Vec::new() });
@@ -1337,7 +1349,7 @@ impl Viewer {
             }
         };
         let changed: Vec<String> = changes.iter().flat_map(|c| c.keys().cloned()).collect();
-        self.edit_raster_records(OP, &layer, |records, _| {
+        self.edit_raster_records(OP, |records, _| {
             let (stack, at) = entry_mut(records, &layer, &instance)?;
             let entry = &mut stack.filters[at];
             let before_opacity = entry.opacity;

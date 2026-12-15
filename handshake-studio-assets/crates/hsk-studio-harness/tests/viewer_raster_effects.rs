@@ -758,6 +758,37 @@ fn effects_repair_uncropped_dng_preserves_long_caller_metadata() {
     let ifds = c.walk().unwrap();
     assert_eq!(c.bytes(ifds[0].find(700).unwrap()).unwrap(), packet.as_bytes());
     assert_eq!(report["xmp_crop_keys"], "unchanged");
+    row(&mut viewer, "photo.develop.set_crop", json!({"left": 0.1, "top": 0.1, "right": 0.9, "bottom": 0.9, "angle": 0})).unwrap();
+    let refused = scratch.0.join("cropped.dng");
+    assert_eq!(viewer.export_develop(&refused, dng, false).unwrap_err().code, "xmp_invalid");
+    assert!(!refused.exists());
+}
+
+#[test]
+fn effects_repair_uncropped_dng_preserves_crop_decoys() {
+    use hsk_studio_develop::{DngCompression, DngPreview};
+    let scratch = Scratch::new("effects-decoys");
+    let source = scratch.0.join("photo.dng");
+    std::fs::write(&source, synthetic_dng(64, 48)).unwrap();
+    let mut viewer = open(&source);
+    let dng = DevelopExport::Dng { compression: DngCompression::None, preview: DngPreview::Medium, allow_dropped: true };
+    for (name, decoy) in [
+        ("escape", r#"<owner:Note>&lt;crs:HasCrop&gt;True&lt;/crs:HasCrop&gt;</owner:Note>"#),
+        ("comment", r#"<!-- <crs:CropLeft>0.1</crs:CropLeft> -->"#),
+        ("case", r#"<crs:hascrop> True </crs:hascrop> <owner:HasCrop> True </owner:HasCrop>"#),
+    ] {
+        let packet = format!(
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:owner="urn:test" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/">{decoy}</rdf:Description></rdf:RDF></x:xmpmeta>"#,
+        );
+        viewer.set_develop_dng_xmp(Some(packet.as_bytes().to_vec())).unwrap();
+        let out = scratch.0.join(format!("{name}.dng"));
+        let report = viewer.export_develop(&out, dng, false).unwrap();
+        let bytes = std::fs::read(out).unwrap();
+        let c = tiff::Container::parse(&bytes, &tiff::Limits::default()).unwrap();
+        let ifds = c.walk().unwrap();
+        assert_eq!(c.bytes(ifds[0].find(700).unwrap()).unwrap(), packet.as_bytes(), "{name}");
+        assert_eq!(report["xmp_crop_keys"], "unchanged");
+    }
 }
 
 #[test]
@@ -786,12 +817,16 @@ fn effects_repair_entry_commands_own_their_history_and_operation() {
     edit(&mut v, "adjustment.edit", json!({"layer": adj["layer_id"], "adjustment": {"kind": "posterize", "levels": 4}}));
 }
 
+fn wide_ink_psd() -> Vec<u8> {
+    let ink = L { name: "ink", rect: [8, 8, 24, 24], channels: vec![(0, vec![120; 256]), (1, vec![30; 256]), (2, vec![200; 256])] };
+    layered_psd(512, 64, &[ink])
+}
+
 #[test]
 fn effects_repair_move_cannot_strand_a_liquify_mesh() {
     let scratch = Scratch::new("effects-move");
     let src = scratch.0.join("wide.psd");
-    let ink = L { name: "ink", rect: [8, 8, 24, 24], channels: vec![(0, vec![120; 256]), (1, vec![30; 256]), (2, vec![200; 256])] };
-    std::fs::write(&src, layered_psd(512, 64, &[ink])).unwrap();
+    std::fs::write(&src, wide_ink_psd()).unwrap();
     let mut v = open(&src);
     let id = layer(&v, "ink");
     let (x, y, w, h) = content_bounds(&mut v, &id);
@@ -811,4 +846,24 @@ fn effects_repair_move_cannot_strand_a_liquify_mesh() {
     ok(&mut v, "effect.remove", json!({"layer": id, "instance": "fx-1"}));
     v.move_content(&id, 256.0, 0.0).unwrap();
     v.export(&scratch.0.join("moved.png"), ExportFormat::Png, false).unwrap();
+}
+
+#[test]
+fn effects_repair_rechecks_a_placed_mesh_on_free_transform_and_reset() {
+    let scratch = Scratch::new("effects-placed");
+    let src = scratch.0.join("wide.psd");
+    std::fs::write(&src, wide_ink_psd()).unwrap();
+    let placed = scratch.0.join("placed.psd");
+    std::fs::write(&placed, solo_psd()).unwrap();
+    let mut v = open(&src);
+    let layer = row(&mut v, "asset.place", json!({"path": placed, "placement_kind": "embedded", "x": 8, "y": 8})).unwrap()["layer_id"].as_str().unwrap().to_owned();
+    v.move_content(&layer, 256.0, 0.0).unwrap();
+    let (x, y, w, h) = content_bounds(&mut v, &layer);
+    ok(&mut v, "effect.apply", json!({"layer": layer, "filter_kind": "liquify", "params": {"mesh": mesh(x, y, w, h, 8), "resample": "bilinear"}}));
+    v.move_content(&layer, 1.0, 0.0).unwrap();
+    let rev = revision(&v);
+    refused(&mut v, "transform.free_transform", json!({"layer": layer, "translate_x": -256}), "parameter_invalid");
+    refused(&mut v, "transform.reset", json!({"layer": layer}), "parameter_invalid");
+    assert_eq!(revision(&v), rev);
+    v.export(&scratch.0.join("placed.png"), ExportFormat::Png, false).unwrap();
 }
