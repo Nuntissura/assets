@@ -70,6 +70,78 @@ fn layout_repair_shorter_cell_edit_undo_restores_the_original_override() {
     assert_eq!(read(&mut v, &cell, 0, 3)["fields"]["tracking"], json!(0.0));
 }
 
+#[test]
+fn layout_repair_review_caret_takes_the_current_paragraph_and_preceding_character() {
+    let (mut v, story) = layout_with("a\nb");
+    ok(&mut v, "layout.style.new_style", json!({"scope": "paragraph", "name": "Second"}));
+    let style = v.layout_editor().unwrap().doc().styles.styles.iter().find(|s| s.name == "Second").unwrap().style_id.clone();
+    ok(&mut v, "layout.style.set_character_attributes", json!({"style": style, "attributes": {"tracking": 50}}));
+    ok(&mut v, "layout.apply_paragraph_style", json!({"story": story, "paragraph": 1, "style": style}));
+    ok(&mut v, "layout.set_character_attributes", json!({"story": story, "start": 2, "end": 3, "attributes": {"tracking": 80}}));
+    let caret = read(&mut v, &story, 2, 2);
+    ok(&mut v, "layout.replace_text", json!({"story": story, "start": 2, "end": 2, "text": "X"}));
+    let typed = read(&mut v, &story, 2, 3);
+    assert_eq!(typed["fields"]["tracking"], json!(50.0));
+    assert_eq!(caret["fields"], typed["fields"]);
+    assert_eq!(caret["defaulted"], typed["defaulted"]);
+}
+
+fn tracked_cells(texts: &[&str], tracked_end: u64) -> (Viewer, String, String) {
+    let (mut v, story) = layout_with("host");
+    ok(&mut v, "layout.table.insert_table", json!({
+        "story": story, "paragraph": 0, "rows": 1, "columns": texts.len(), "header_rows": 0
+    }));
+    let table = v.layout_editor().unwrap().tables_of(&story)[0].table_id.clone();
+    for (column, text) in texts.iter().enumerate() {
+        ok(&mut v, "layout.table.set_cell_text", json!({"table": table, "row": 0, "column": column, "text": text}));
+    }
+    let id = v.layout_editor().unwrap().tables_of(&story)[0].cell_story_id.clone().unwrap();
+    ok(&mut v, "layout.set_character_attributes", json!({
+        "story": id, "start": 0, "end": tracked_end, "attributes": {"tracking": 50}
+    }));
+    (v, table, id)
+}
+
+fn check_table_step(v: &mut Viewer, command: &str, args: Value, verify: impl Fn(&mut Viewer)) {
+    let before = v.run().document_entry("layout_records").unwrap().to_vec();
+    let depth = undo_labels(v).len();
+    ok(v, command, args);
+    assert_eq!(undo_labels(v).len(), depth + 1);
+    verify(v);
+    ok(v, "layout.undo", json!({}));
+    assert_eq!(v.run().document_entry("layout_records").unwrap(), before);
+    ok(v, "layout.redo", json!({}));
+    verify(v);
+}
+
+#[test]
+fn layout_repair_review_replacing_first_cell_clips_a_shared_override() {
+    let (mut v, table, id) = tracked_cells(&["abc", "def"], 7);
+    check_table_step(&mut v, "layout.table.set_cell_text", json!({"table": table, "row": 0, "column": 0, "text": "z"}), |v| {
+        assert_eq!(read(v, &id, 0, 1)["fields"]["tracking"], json!(0.0));
+        assert_eq!(read(v, &id, 2, 5)["fields"]["tracking"], json!(50.0));
+    });
+}
+
+#[test]
+fn layout_repair_review_replacing_middle_cell_partitions_a_shared_override() {
+    let (mut v, table, id) = tracked_cells(&["abc", "def", "ghi"], 11);
+    check_table_step(&mut v, "layout.table.set_cell_text", json!({"table": table, "row": 0, "column": 1, "text": "é"}), |v| {
+        assert_eq!(read(v, &id, 0, 3)["fields"]["tracking"], json!(50.0));
+        assert_eq!(read(v, &id, 4, 6)["fields"]["tracking"], json!(0.0));
+        assert_eq!(read(v, &id, 7, 10)["fields"]["tracking"], json!(50.0));
+    });
+}
+
+#[test]
+fn layout_repair_review_merge_preserves_cell_attributes_without_bleeding() {
+    let (mut v, table, id) = tracked_cells(&["abc", "def"], 3);
+    check_table_step(&mut v, "layout.table.merge_cells", json!({"table": table, "row": 0, "column": 0, "rows": 1, "columns": 2}), |v| {
+        assert_eq!(read(v, &id, 0, 3)["fields"]["tracking"], json!(50.0));
+        assert_eq!(read(v, &id, 4, 7)["fields"]["tracking"], json!(0.0));
+    });
+}
+
 fn params(v: Value) -> Map<String, Value> {
     match v {
         Value::Object(m) => m,
