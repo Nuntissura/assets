@@ -740,6 +740,7 @@ impl Viewer {
 
     /// Re-reads the records the viewer renders (open, undo, redo and every edit of this module).
     pub(super) fn place_sync(&mut self) {
+        self.grow_menu_flags();
         match self.effective_records() {
             Ok(r) => self.records = r,
             Err(e) => {

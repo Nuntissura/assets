@@ -304,22 +304,27 @@ impl Viewer {
     }
 
     pub(super) fn grow_menu_flags(&mut self) {
-        let Some(snap) = self.run.snapshot() else { return };
-        for layer in &snap.document().layers {
+        if let Some(snap) = self.run.snapshot() {
+            Profile::include_layers(&mut self.menu_flags, snap.document());
+        }
+    }
+}
+
+impl Profile {
+    fn include_layers(flags: &mut BTreeSet<String>, doc: &hsk_studio_folio::StudioDocument) {
+        for layer in &doc.layers {
             let flag = match layer.kind.as_str() {
                 "raster" => "pixel_canvas",
                 "vector" => "vector_network",
                 "text" => "text",
                 _ => continue,
             };
-            if !self.menu_flags.contains(flag) {
-                self.menu_flags.insert(flag.to_owned());
+            if !flags.contains(flag) {
+                flags.insert(flag.to_owned());
             }
         }
     }
-}
 
-impl Profile {
     /// Containers follow the document (including explicit undo). Layer flags grow throughout
     /// the document session. Reopening derives them from saved layers, as the package has no
     /// profile entry. Whiteboard mode adds the board container alongside artboard
@@ -341,6 +346,7 @@ impl Profile {
             p.containers.insert(ContainerKind::Board);
         }
         p.flags.clone_from(&viewer.menu_flags);
+        Self::include_layers(&mut p.flags, doc);
         p.color_mode = ColorMode::from_folio(doc.colour_mode);
         p
     }
