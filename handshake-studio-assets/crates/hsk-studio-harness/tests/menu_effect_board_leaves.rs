@@ -114,7 +114,7 @@ fn disable_all_effects_runs_effect_toggle_on_the_selected_layers_whole_stack_as_
     let after = undo(&v);
     assert_eq!(after.len(), steps.len() + 1, "one undo step: {after:?}");
     let name = after.last().unwrap();
-    assert_eq!(name.split(' ').next(), Some("effect.toggle"), "the step is named by the catalog id: {after:?}");
+    assert_eq!(name, "effect.toggle", "the step is named by the catalog id: {after:?}");
     assert_eq!(run.undo_name, Some(json!(name)));
     assert_eq!(switches(&mut v, &art), (json!(false), vec![json!(true), json!(true)]));
     assert_eq!(v.state_json()["selected"], json!(art), "the selection stays");
