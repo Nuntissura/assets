@@ -720,7 +720,7 @@ fn walk(root: &Path, cancel: &CancellationToken) -> R<Walk> {
         entries.sort_by(|a, b| a.0.cmp(&b.0));
         for (name, kind) in entries {
             let Some(name) = name.to_str() else {
-                let id = bounded(&format!("{}/{}", prefix.join("/"), name.to_string_lossy()));
+                let id = format!("{}/{}", prefix.join("/"), name.to_string_lossy());
                 if kind.is_dir() {
                     out.files.skipped_dirs.insert(id.clone());
                 }
@@ -735,12 +735,12 @@ fn walk(root: &Path, cancel: &CancellationToken) -> R<Walk> {
             let id = segments.join("/");
             if !portable(name) {
                 if kind.is_dir() {
-                    out.files.skipped_dirs.insert(bounded(&id));
+                    out.files.skipped_dirs.insert(id.clone());
                 }
-                out.skipped.push((bounded(&id), "name_not_portable"));
+                out.skipped.push((id, "name_not_portable"));
             } else if kind.is_symlink() {
-                out.skipped.push((bounded(&id), "link"));
                 out.files.links.insert(id.to_ascii_lowercase());
+                out.skipped.push((id, "link"));
             } else if kind.is_dir() {
                 if segments.len() >= MAX_SEGMENTS {
                     return no("site_too_deep", &id);
@@ -753,7 +753,7 @@ fn walk(root: &Path, cancel: &CancellationToken) -> R<Walk> {
                 }
                 out.files.insert(id);
             } else {
-                out.skipped.push((bounded(&id), "not_a_file"));
+                out.skipped.push((id, "not_a_file"));
             }
         }
     }
@@ -790,11 +790,16 @@ fn id_in(root: &Path, path: &Path) -> Option<String> {
     segments.filter(|s| !s.is_empty()).map(|s| s.join("/"))
 }
 
+/// Match web.open: parse markup without its UTF-8 signature. Keep the disk bytes for restores and receipt offsets.
+fn markup_body(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
+}
+
 /// One parsed source and its edges, or the code it is unparsed with.
 fn source(files: &Files, id: &str, role: Role, doc: Option<WebDoc>, text: &str, cancel: &CancellationToken) -> R<Result<Source, &'static str>> {
     let doc = match (doc, role) {
         (Some(doc), _) => doc,
-        (None, r) if r.markup() => match parse(text, 1, &Limits::default(), cancel) {
+        (None, r) if r.markup() => match parse(markup_body(text), 1, &Limits::default(), cancel) {
             Ok(doc) => doc,
             Err(e) if e.code() == "canceled" => return Err(canceled(&e)),
             Err(e) => return Ok(Err(e.code())),
@@ -959,6 +964,15 @@ impl SiteSet {
             }
         }
         Ok(set)
+    }
+
+    fn bom(&self, id: &str) -> &'static str {
+        if role(id).markup() && self.disk.get(id).is_some_and(|text| text.starts_with('\u{feff}')) { "\u{feff}" } else { "" }
+    }
+
+    fn disk_text(&self, id: &str, mut body: String) -> String {
+        body.insert_str(0, self.bom(id));
+        body
     }
 
     fn page(&self, id: &str) -> Option<&Source> {
@@ -1381,7 +1395,7 @@ impl WebHost {
             .collect();
         let mut truncated = BTreeMap::new();
         let unparsed: Vec<Value> = set.unparsed.iter().take(MAX_ROWS).map(|(f, c)| json!({"file": f, "code": c})).collect();
-        let skipped: Vec<Value> = set.skipped.iter().take(MAX_ROWS).map(|(p, r)| json!({"path": p, "reason": r})).collect();
+        let skipped: Vec<Value> = set.skipped.iter().take(MAX_ROWS).map(|(p, r)| json!({"path": bounded(p), "reason": r})).collect();
         for (group, len) in [("unparsed", set.unparsed.len()), ("skipped", set.skipped.len())] {
             if len > MAX_ROWS {
                 truncated.insert(group, len.saturating_sub(MAX_ROWS));
@@ -1807,20 +1821,22 @@ fn receipt_rows(set: &SiteSet, planned: &[Planned]) -> R<RowsAndWrites> {
     for p in planned {
         let head = if role(&p.old_id) == Role::Sheet { SHEET_HEAD.len() } else { 0 };
         let original = set.disk.get(&p.old_id).map_or("", String::as_str);
-        let text = applied_text(original, &p.changes, head).ok_or(No("move_rewrite_unverified", bounded(&p.old_id), None))?;
+        let bom = set.bom(&p.old_id);
+        let text = applied_text(original.strip_prefix(bom).unwrap_or(original), &p.changes, head).ok_or(No("move_rewrite_unverified", bounded(&p.old_id), None))?;
         let mut shift = 0isize;
         let rows: Vec<Value> = p
             .changes
             .iter()
             .map(|c| {
-                let start = c.edit.span.start.saturating_sub(head).saturating_add_signed(shift);
+                let before = c.edit.span.start.saturating_sub(head).saturating_add(bom.len());
+                let start = before.saturating_add_signed(shift);
                 let after = start..start.saturating_add(c.edit.replacement.len());
                 shift = shift.saturating_add(isize::try_from(c.edit.replacement.len()).unwrap_or(0)).saturating_sub(isize::try_from(c.edit.span.len()).unwrap_or(0));
-                json!({"line": c.line, "before": [c.edit.span.start.saturating_sub(head), c.edit.span.end.saturating_sub(head)], "after": [after.start, after.end], "reference_before": c.before, "reference_after": c.after})
+                json!({"line": c.line, "before": [before, before.saturating_add(c.edit.span.len())], "after": [after.start, after.end], "reference_before": c.before, "reference_after": c.after})
             })
             .collect();
         changed.push((p.new_id.clone(), json!({"document": p.new_id, "changes": rows})));
-        writes.push((p.old_id.clone(), text));
+        writes.push((p.old_id.clone(), set.disk_text(&p.old_id, text)));
     }
     changed.sort_by(|a, b| a.0.cmp(&b.0));
     Ok((changed.into_iter().map(|c| c.1).collect(), writes))
@@ -1860,7 +1876,7 @@ fn not_scanned(set: &SiteSet) -> Vec<Value> {
 }
 
 fn skipped_rows<'a>(rows: impl Iterator<Item = &'a (String, &'static str)>) -> Vec<Value> {
-    rows.take(MAX_ROWS).map(|(id, reason)| json!({"file": id, "reason": reason})).collect()
+    rows.take(MAX_ROWS).map(|(id, reason)| json!({"file": bounded(id), "reason": reason})).collect()
 }
 
 /// Writes each file through the atomic writer in order and stops at the first failure: the ids written and the one
@@ -1913,21 +1929,10 @@ impl WebHost {
         Ok(open_id)
     }
 
-    /// The open document after a site-wide rewrite wrote it: the bytes just written as a fresh revision 1 and a
-    /// fresh history (the transaction is done: a late cancel must not report it as refused). They parsed before the
-    /// first write, so the fallback is never taken.
+    /// Site rewrites preserve the open file's BOM separately. Start a fresh revision and history from the
+    /// parsed body after the transaction, even if cancellation arrives after the write.
     fn reopen_written(&mut self, written: &WebDoc) {
-        let body = written.source().strip_prefix('\u{feff}');
-        let doc = match parse(body.unwrap_or(written.source()), 1, written.limits(), &CancellationToken::default()) {
-            Ok(doc) => {
-                self.bom = body.is_some();
-                doc
-            }
-            Err(_) => {
-                self.bom = false;
-                written.clone()
-            }
-        };
+        let doc = parse(written.source(), 1, written.limits(), &CancellationToken::default()).unwrap_or_else(|_| written.clone());
         self.saved_sha256 = Some(doc.sha256_hex().to_string());
         self.doc = Some(doc);
         self.undo.clear();
@@ -2197,24 +2202,32 @@ fn quoted_only(text: &str) -> Option<String> {
     (!inner.contains(quote)).then(|| inner.to_string())
 }
 
+/// Read keywords from comment nodes before enforcing any marker-specific grammar. A standalone page
+/// can contain a broken library directive without being a template instance.
+fn marker_comments(doc: &WebDoc) -> impl Iterator<Item = (&hsk_studio_web::Node, Mk, &str, &str)> {
+    let src = doc.source();
+    doc.descendants(doc.root()).filter_map(move |n| {
+        let node = doc.node(n).filter(|x| x.kind == NodeKind::Comment)?;
+        let body = src.get(node.span.clone())?.strip_prefix("<!--")?;
+        let body = body.strip_suffix("-->").unwrap_or(body).trim_matches(ASCII_WS);
+        let keyword = body.split(ASCII_WS).next()?;
+        let &(_, kind) = MARKERS.iter().find(|(k, _)| *k == keyword)?;
+        Some((node, kind, body, body.get(keyword.len()..)?))
+    })
+}
+
 /// Every marker of a parsed document, in source order: the parser's comment nodes only, so marker text inside a
 /// script, an attribute value or a style sheet is never a marker (V4-08). Refuses `template_markup_invalid` naming
 /// `id:line` for a malformed marker or more than 4096 of them.
 fn markers(doc: &WebDoc, id: &str) -> R<Vec<Marker>> {
     let src = doc.source();
     let mut out = Vec::new();
-    for n in doc.descendants(doc.root()) {
-        let Some(node) = doc.node(n).filter(|x| x.kind == NodeKind::Comment) else { continue };
-        let Some(body) = src.get(node.span.clone()).and_then(|raw| raw.strip_prefix("<!--")) else { continue };
-        let body = body.strip_suffix("-->").unwrap_or(body).trim_matches(ASCII_WS);
-        let keyword = body.split(ASCII_WS).next().unwrap_or("");
-        let Some(&(_, kind)) = MARKERS.iter().find(|(k, _)| *k == keyword) else { continue };
+    for (node, kind, body, rest) in marker_comments(doc) {
         let line = line_of(src, node.span.start);
         let invalid = || No("template_markup_invalid", bounded(&format!("{id}:{line}")), None);
         if body.len() > MAX_MARKER_TEXT || out.len() >= MAX_MARKERS {
             return Err(invalid());
         }
-        let rest = body.get(keyword.len()..).unwrap_or("");
         let (attrs, path) = if kind == Mk::LBegin { (BTreeMap::new(), Some(quoted_only(rest).ok_or_else(invalid)?)) } else { (marker_attrs(rest).ok_or_else(invalid)?, None) };
         let parent = node.parent.and_then(|p| doc.local_name(p));
         out.push(Marker { kind, span: node.span.clone(), line, parent, attrs, path });
@@ -2945,14 +2958,15 @@ fn segment_edits(old: &str, old_markers: &[Range<usize>], new: &str, new_markers
 }
 
 /// The receipt rows of edits against one text (sorted, not overlapping): each change's byte range before and after.
-fn edit_rows(text: &str, edits: &[TextEdit]) -> Vec<Value> {
+fn edit_rows(text: &str, edits: &[TextEdit], bom_len: usize) -> Vec<Value> {
     let mut shift = 0isize;
     edits
         .iter()
         .map(|e| {
-            let start = e.span.start.saturating_add_signed(shift);
+            let before = e.span.start.saturating_add(bom_len);
+            let start = before.saturating_add_signed(shift);
             shift = shift.saturating_add(isize::try_from(e.replacement.len()).unwrap_or(0)).saturating_sub(isize::try_from(e.span.len()).unwrap_or(0));
-            json!({"line": line_of(text, e.span.start), "before": [e.span.start, e.span.end], "after": [start, start.saturating_add(e.replacement.len())]})
+            json!({"line": line_of(text, e.span.start), "before": [before, e.span.end.saturating_add(bom_len)], "after": [start, start.saturating_add(e.replacement.len())]})
         })
         .collect()
 }
@@ -3114,10 +3128,10 @@ impl WebHost {
     pub(super) fn guarded_patch(&self, label: &str, patch: &SourcePatch, cancel: &CancellationToken) -> R<(WebDoc, Vec<TextEdit>, Vec<TextEdit>)> {
         let doc = self.doc()?;
         let apply_patch = || super::patched(doc, patch, cancel);
-        if REGENERATING.contains(&label) {
+        if REGENERATING.contains(&label) || !marker_comments(doc).any(|(_, kind, _, _)| kind.instance()) {
             return apply_patch();
         }
-        let Some(inst) = instance_of(doc, "document")? else { return apply_patch() };
+        let inst = instance_of(doc, "document")?.ok_or_else(|| No("template_markup_invalid", "document".into(), None))?;
         for e in &patch.edits {
             if inst.editables.iter().any(|(_, r)| r.start <= e.span.start && e.span.end <= r.end) {
                 continue;
@@ -3279,7 +3293,7 @@ impl WebHost {
                         if with_edits(old, &edits).as_deref() == Some(text.as_str()) { edits } else { diff_edit(old, text).into_iter().collect() }
                     };
                     updated = updated.saturating_add(1);
-                    json!({"document": src.id, "outcome": outcome, "changes": edit_rows(old, &edits)})
+                    json!({"document": src.id, "outcome": outcome, "changes": edit_rows(old, &edits, set.bom(&src.id).len())})
                 }
             };
             if let Some(m) = &mismatch {
@@ -3287,7 +3301,7 @@ impl WebHost {
             }
             rows.push(row);
             if let Some((text, _, doc)) = next {
-                writes.push((src.id.clone(), text, doc));
+                writes.push((src.id.clone(), set.disk_text(&src.id, text), doc));
             }
         }
         // Review F2 (lead ruling Q5): content that would lose its slot holds the whole update until the caller chooses.
@@ -3316,7 +3330,7 @@ impl WebHost {
         {
             let doc = match doc {
                 Some(doc) => doc.clone(),
-                None => parse(text, 1, &Limits::default(), &CancellationToken::default()).map_err(|e| web_no(&e))?,
+                None => parse(markup_body(text), 1, &Limits::default(), &CancellationToken::default()).map_err(|e| web_no(&e))?,
             };
             self.reopen_written(&doc);
         }
@@ -3411,12 +3425,12 @@ impl WebHost {
             }
             let applied = apply(&src.doc, &SourcePatch::new(&src.doc, edits.clone())).map_err(|e| web_no(&e))?;
             let next = parse(&applied.source, 1, src.doc.limits(), cancel).map_err(|e| web_no(&e))?;
-            let mut row = json!({"document": src.id, "changes": edit_rows(src.doc.source(), &edits)});
+            let mut row = json!({"document": src.id, "changes": edit_rows(src.doc.source(), &edits, set.bom(&src.id).len())});
             if !spelled.is_empty() {
                 row["case_mismatch"] = json!(spelled);
             }
             changed.push(row);
-            writes.push((src.id.clone(), applied.source));
+            writes.push((src.id.clone(), set.disk_text(&src.id, applied.source)));
             docs.push((src.id.clone(), next));
         }
         if let Some(first) = malformed.first() {
@@ -4263,8 +4277,9 @@ impl WebHost {
             }
         }
         if let Some(text) = reopened
-            && let Ok(doc) = parse(&text, 1, &Limits::default(), &CancellationToken::default())
+            && let Ok(doc) = parse(markup_body(&text), 1, &Limits::default(), &CancellationToken::default())
         {
+            self.bom = text.starts_with('\u{feff}');
             self.reopen_written(&doc);
         }
         let receipt = json!({
