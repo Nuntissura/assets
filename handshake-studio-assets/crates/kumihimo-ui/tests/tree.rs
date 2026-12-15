@@ -70,6 +70,43 @@ fn hit_test_press_release_and_hover_ownership() {
     assert_eq!(ui.pointer_up(tree, Point::new(150.0, 2.0)), None, "release outside does not");
 }
 
+fn release_after_rebuild(direct: bool, ancestor: bool) {
+    use kumihimo_ui::tree::Size;
+
+    let mut panel = Panel::default();
+    let mut ui = Interaction::default();
+    let rebuild = |panel: &mut Panel, rev, ui: &Interaction, disabled, parent_disabled| {
+        panel.update(rev, ui, Rect::xywh(0.0, 0.0, 120.0, 60.0), Scale::ONE, Theme::Dark, &mut text(), |b| {
+            b.begin(Node::new("studio.test.group", Role::Group).size(Size::Fill, Size::Fill).flags(|f| f.disabled = parent_disabled));
+            b.leaf(Node::new("studio.test.button", Role::Button).actions(&[Action::Click]).size(Size::Fixed(40.0), Size::Fixed(24.0)).flags(|f| f.disabled = disabled));
+            b.end();
+        }).unwrap();
+    };
+    rebuild(&mut panel, 1, &ui, false, false);
+    let point = centre(&panel, "studio.test.button");
+    assert!(ui.pointer_down(panel.tree(), point));
+    rebuild(&mut panel, 2, &ui, direct, ancestor);
+    let hit = kumihimo_ui::hit::hit_test(panel.tree(), point).unwrap();
+    assert_eq!(panel.tree().get(hit).author_id, "studio.test.button");
+    assert_eq!(ui.pointer_up(panel.tree(), point).as_deref(), (!(direct || ancestor)).then_some("studio.test.button"));
+    assert_eq!(ui.pressed, None);
+}
+
+#[test]
+fn release_refuses_a_control_disabled_by_rebuild() {
+    release_after_rebuild(true, false);
+}
+
+#[test]
+fn release_refuses_a_control_whose_ancestor_was_disabled_by_rebuild() {
+    release_after_rebuild(false, true);
+}
+
+#[test]
+fn release_activates_a_control_still_enabled_after_rebuild() {
+    release_after_rebuild(false, false);
+}
+
 #[test]
 fn focus_order_is_reading_order_and_the_ring_shows_on_keyboard_focus() {
     let mut ui = Interaction::default();
