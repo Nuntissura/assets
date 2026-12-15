@@ -35,9 +35,13 @@ def cache():
     return (Path(directory) if directory else Path.home()/".cache"/"handshake-libraries") / REVISION
 
 
+class ClientIntegrityError(ValueError):
+    pass
+
+
 def checked(name, data):
     if hashlib.sha256(data).hexdigest() != FILES[name]:
-        raise ValueError("Client verification failed for " + name)
+        raise ClientIntegrityError("Client verification failed for " + name)
     return data
 
 
@@ -86,8 +90,8 @@ def main(argv):
     if any(keys.count(key) > 1 for key in ("--account", "--profile", "--allow-write")):
         parser.error("Supply scope and permissions once")
     if options.command == "profiles":
-        if options.allow_write or options.args:
-            parser.error("profiles is read-only")
+        if options.account or options.profile or options.allow_write or options.args:
+            parser.error("Use profiles alone to discover your account and profiles")
     elif not options.account or not options.profile:
         parser.error("Choose --account and --profile UUIDs from profiles")
     if options.command.startswith("-") or any(
@@ -107,6 +111,9 @@ def main(argv):
         sys.dont_write_bytecode = True
         import libraries
         profile = str(options.profile)
+        if options.args in (["--help"], ["-h"]) and options.command in {*libraries.TOOLS, "serve", "compare"}:
+            sys.argv = ["libraries.py", options.command, "--help"]
+            return libraries.main()
         if options.command == "profiles":
             user = libraries.Portal("private", False)._send("/api/auth/me")
             print(json.dumps(dict(account_id=user["account_id"], profiles=[
@@ -134,6 +141,13 @@ if __name__ == "__main__":
     try:
         sys.exit(main(sys.argv[1:]))
     except (OSError, ValueError, KeyError, TypeError, RecursionError, subprocess.SubprocessError, http.client.HTTPException) as err:
+        recovery = "Verify client installation, account, profile and session."
+        if isinstance(err, FileNotFoundError):
+            recovery = "Check Git or GitHub CLI and install the pinned client from a trusted source."
+        elif isinstance(err, ClientIntegrityError):
+            recovery = "Client integrity check failed. Install into a clean private client directory."
+        elif "libraries" in sys.modules and isinstance(err, sys.modules["libraries"].PortalError):
+            recovery = str(err)
         print(json.dumps({"status": "unavailable", "reason": type(err).__name__,
-                          "recovery": "Verify client installation, account, profile and session."}), file=sys.stderr)
+                          "recovery": recovery}), file=sys.stderr)
         sys.exit(2)

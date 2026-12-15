@@ -31,6 +31,9 @@ class PortalSkillTests(unittest.TestCase):
         with self.assertRaises(SystemExit) as error:
             portal.main([*scope, "--account=" + "3"*32, "catalog"])
         self.assertEqual(error.exception.code, 2)
+        with self.assertRaises(SystemExit) as error:
+            portal.main([*scope, "profiles"])
+        self.assertEqual(error.exception.code, 2)
         with tempfile.TemporaryDirectory() as root:
             env = dict(os.environ, PORTAL_LIBRARY_CLIENT_HOME=root, PORTAL_LIBRARY_SESSION="fake-token",
                        PORTAL_LIBRARY_ORIGIN="https://handshake-portal.com")
