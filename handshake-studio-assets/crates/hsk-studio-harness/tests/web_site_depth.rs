@@ -1267,7 +1267,7 @@ fn web_repair_open_bom_survives_move_and_save_and_detects_external_changes() {
         let expected = page.replace("photo.png", "cover.png");
         assert_eq!(dir.read("site/index.html"), expected);
         assert_eq!(source(run), expected.trim_start_matches('\u{feff}'));
-        cmd(run, "web.save", json!({}));
+        cmd(run, "web.save", json!({"overwrite": true}));
         assert_eq!(dir.read("site/index.html"), expected);
         dir.write("site/index.html", expected.trim_start_matches('\u{feff}').as_bytes());
         assert_eq!(refused(run, "web.move_file", json!({"from": "cover.png", "to": "final.png"})), "document_changed_on_disk");

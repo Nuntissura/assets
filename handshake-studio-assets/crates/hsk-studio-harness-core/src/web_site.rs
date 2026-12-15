@@ -254,7 +254,8 @@
 //!   scripts; not page links) are `dependents`, listed only (`prompt`, the default), added (`include`) or left out
 //!   (`exclude`). `apply` needs the review's `plan_sha256` (`parameter_missing`) and refuses `sync_plan_changed` when
 //!   the plan recomputed under the site lock differs (lead ruling Q6); then every `put`/`get` is copied as its own
-//!   atomic write with the source's time kept (a newer copy is never a destination), with a per-file receipt
+//!   atomic write with the source's time kept (a newer copy is never a destination), with a per-file receipt.
+//!   Skipped source entries appear under not_scanned in both plan and receipt and prevent complete=true
 //!   (`hsk.studio.web.sync_receipt@1`: path, action, outcome, bytes, SHA-256, transfer mode); a failed file refuses
 //!   `sync_failed` with the receipt after the others. A review is a read (job `read`, no lock); applying takes the site
 //!   lock (job `export` for a put, `edit` for a get). Refused `target_inside_site`, `target_root_missing` (get),
@@ -393,6 +394,7 @@ struct Files {
     folded_dirs: BTreeMap<String, String>,
     /// Links and junctions, ASCII-lowercased (never followed, in any letter case).
     links: BTreeSet<String>,
+    skipped_dirs: BTreeSet<String>,
 }
 
 impl Files {
@@ -718,7 +720,11 @@ fn walk(root: &Path, cancel: &CancellationToken) -> R<Walk> {
         entries.sort_by(|a, b| a.0.cmp(&b.0));
         for (name, kind) in entries {
             let Some(name) = name.to_str() else {
-                out.skipped.push((bounded(&format!("{}/{}", prefix.join("/"), name.to_string_lossy())), "name_not_utf8"));
+                let id = bounded(&format!("{}/{}", prefix.join("/"), name.to_string_lossy()));
+                if kind.is_dir() {
+                    out.files.skipped_dirs.insert(id.clone());
+                }
+                out.skipped.push((id, "name_not_utf8"));
                 continue;
             };
             if prefix.is_empty() && name == LOCK_FILE {
@@ -728,6 +734,9 @@ fn walk(root: &Path, cancel: &CancellationToken) -> R<Walk> {
             segments.push(name.to_string());
             let id = segments.join("/");
             if !portable(name) {
+                if kind.is_dir() {
+                    out.files.skipped_dirs.insert(bounded(&id));
+                }
                 out.skipped.push((bounded(&id), "name_not_portable"));
             } else if kind.is_symlink() {
                 out.skipped.push((bounded(&id), "link"));
@@ -1827,11 +1836,13 @@ fn left_denied(set: &SiteSet, from: &str) -> Vec<Value> {
         for e in &src.edges {
             let Reach::Denied(reason) = &e.reach else { continue };
             let path = e.reference.split(['?', '#']).next().unwrap_or("");
-            let decoded = percent_decoded(path).unwrap_or_else(|| path.to_string());
+            // Match ambiguous separators for reporting only. A denied reference stays denied.
+            let decoded = percent_decoded(path);
+            let decoded = decoded.as_deref().unwrap_or(path).replace('\\', "/");
             if has_scheme(&decoded) || decoded.starts_with("//") {
                 continue;
             }
-            if let Some((0, at, false)) = lexical(&dir, &decoded)
+            if let Some((0, at, false)) = lexical(e.base.as_deref().unwrap_or(&dir), &decoded)
                 && at.join("/").eq_ignore_ascii_case(from)
                 && out.len() < MAX_ROWS
             {
@@ -1842,10 +1853,14 @@ fn left_denied(set: &SiteSet, from: &str) -> Vec<Value> {
     out
 }
 
-/// Pages and style sheets the walk cannot read by name (a space, a non-ASCII or reserved character; R60-a3 probe lead
-/// (2)): never scanned, so never rewritten; listed as `not_scanned` so the receipt says complete=false.
+/// A skipped directory may contain referring pages regardless of its own extension. Report it alongside
+/// skipped sources as `not_scanned` so the receipt says complete=false.
 fn not_scanned(set: &SiteSet) -> Vec<Value> {
-    set.skipped.iter().filter(|(id, reason)| *reason != "link" && role(id) != Role::Other).take(MAX_ROWS).map(|(id, reason)| json!({"file": id, "reason": reason})).collect()
+    skipped_rows(set.skipped.iter().filter(|(id, reason)| *reason != "link" && (role(id) != Role::Other || set.files.skipped_dirs.contains(id))))
+}
+
+fn skipped_rows<'a>(rows: impl Iterator<Item = &'a (String, &'static str)>) -> Vec<Value> {
+    rows.take(MAX_ROWS).map(|(id, reason)| json!({"file": id, "reason": reason})).collect()
 }
 
 /// Writes each file through the atomic writer in order and stops at the first failure: the ids written and the one
@@ -1888,7 +1903,10 @@ impl WebHost {
         }
         let open_id = self.open_view().and_then(|o| std::fs::canonicalize(root).ok().and_then(|c| id_in(&c, o.path))).filter(|id| set.files.files.contains(id));
         if let (Some(id), Some(doc)) = (&open_id, &self.doc)
-            && set.disk.get(id).map(|t| sha256_hex(t.as_bytes())).as_deref() != Some(doc.sha256_hex())
+            && !set.disk.get(id).is_some_and(|text| {
+                let body = if self.bom { text.strip_prefix('\u{feff}') } else { Some(text.as_str()) };
+                body == Some(doc.source())
+            })
         {
             return no("document_changed_on_disk", id);
         }
@@ -1899,7 +1917,17 @@ impl WebHost {
     /// fresh history (the transaction is done: a late cancel must not report it as refused). They parsed before the
     /// first write, so the fallback is never taken.
     fn reopen_written(&mut self, written: &WebDoc) {
-        let doc = parse(written.source(), 1, written.limits(), &CancellationToken::default()).unwrap_or_else(|_| written.clone());
+        let body = written.source().strip_prefix('\u{feff}');
+        let doc = match parse(body.unwrap_or(written.source()), 1, written.limits(), &CancellationToken::default()) {
+            Ok(doc) => {
+                self.bom = body.is_some();
+                doc
+            }
+            Err(_) => {
+                self.bom = false;
+                written.clone()
+            }
+        };
         self.saved_sha256 = Some(doc.sha256_hex().to_string());
         self.doc = Some(doc);
         self.undo.clear();
@@ -3068,6 +3096,7 @@ impl WebHost {
         }
         let g = generated(&t, &text, &template, &st, &path, cancel)?;
         self.doc = Some(g.doc);
+        self.bom = false;
         self.path = Some(join(&PathBuf::from(&site.local_root), &path));
         self.saved_sha256 = None;
         self.undo.clear();
@@ -3080,13 +3109,15 @@ impl WebHost {
     /// the open document is a template instance, every edit must lie inside one editable content (its ends included),
     /// else `template_edit_in_locked_region` naming the template and the locked region (the editable regions around
     /// it), remedy detach. The two regenerating rows (`REGENERATING`) rewrite locked text by design; undo and redo
-    /// replay recorded steps without passing here. A document whose instance markup does not read is not guarded.
-    pub(super) fn locked_guard(&self, label: &str, patch: &SourcePatch) -> R<()> {
+    /// replay recorded steps without passing here. Reject malformed instances and edits that alter the locked
+    /// structure, including marker comments inserted wholly inside an editable range.
+    pub(super) fn guarded_patch(&self, label: &str, patch: &SourcePatch, cancel: &CancellationToken) -> R<(WebDoc, Vec<TextEdit>, Vec<TextEdit>)> {
+        let doc = self.doc()?;
+        let apply_patch = || super::patched(doc, patch, cancel);
         if REGENERATING.contains(&label) {
-            return Ok(());
+            return apply_patch();
         }
-        let Some(doc) = self.doc.as_ref() else { return Ok(()) };
-        let Ok(Some(inst)) = instance_of(doc, "document") else { return Ok(()) };
+        let Some(inst) = instance_of(doc, "document")? else { return apply_patch() };
         for e in &patch.edits {
             if inst.editables.iter().any(|(_, r)| r.start <= e.span.start && e.span.end <= r.end) {
                 continue;
@@ -3100,7 +3131,15 @@ impl WebHost {
                 Some(json!({"template": inst.template, "region": {"locked": true, "after_editable": after, "before_editable": before, "line": line}, "severity": "error", "remedy": ["detach"]})),
             ));
         }
-        Ok(())
+        let result = apply_patch()?;
+        match instance_of(&result.0, "document") {
+            Ok(Some(next)) if next.template == inst.template && next.locked == inst.locked => Ok(result),
+            _ => Err(No(
+                "template_edit_in_locked_region",
+                bounded(&inst.template),
+                Some(json!({"template": inst.template, "region": {"locked": true, "markers": true}, "severity": "error", "remedy": ["detach"]})),
+            )),
+        }
     }
 
     /// `web.instance_param` and `web.instance_repeat` (module docs): the open instance regenerated from its template
@@ -4086,11 +4125,11 @@ impl WebHost {
         }
         // A review is a read and takes no lock (lead ruling F10); applying takes the site lock before it reads.
         let _lock = if plan.apply { Some(site_lock(&site.local_root, ctx)?) } else { None };
-        let local = walk(&root, cancel)?.files;
-        let far = if remote.is_dir() {
-            walk(&remote, cancel)?.files
+        let Walk { files: local, skipped: local_skipped } = walk(&root, cancel)?;
+        let Walk { files: far, skipped: remote_skipped } = if remote.is_dir() {
+            walk(&remote, cancel)?
         } else if plan.direction == "put" {
-            Files::default()
+            Walk { files: Files::default(), skipped: Vec::new() }
         } else {
             return no("target_root_missing", &plan.root_path);
         };
@@ -4157,12 +4196,20 @@ impl WebHost {
             *n = n.saturating_add(1);
         }
         let all: Vec<Value> = rows.iter().map(|(id, action, l, r)| json!({"path": id, "action": action, "local": stat_json(*l), "remote": stat_json(*r)})).collect();
-        let digest = sha256_hex(&serde_json::to_vec(&json!({"target_id": plan.target_id, "direction": plan.direction, "dependents": plan.dependents, "files": plan.files, "rows": all})).unwrap_or_default());
+        let skipped = if plan.direction == "put" { local_skipped } else { remote_skipped };
+        // Selecting named files does not request the rest of the source tree. Bind all relevant omissions
+        // to the review digest even when only the first MAX_ROWS are displayed.
+        let skipped: Vec<_> = skipped.into_iter().filter(|(id, _)| {
+            !reserved(id) && (plan.files.is_none() || selected.contains(&id.to_ascii_lowercase()))
+        }).collect();
+        let unscanned = skipped_rows(skipped.iter());
+        let omitted = skipped.len().saturating_sub(unscanned.len());
+        let digest = sha256_hex(&serde_json::to_vec(&json!({"target_id": plan.target_id, "direction": plan.direction, "dependents": plan.dependents, "files": plan.files, "rows": all, "not_scanned": skipped})).unwrap_or_default());
         if !plan.apply {
             return Ok(json!({
                 "schema": "hsk.studio.web.sync_plan@1", "site_id": site.site_id, "target_id": plan.target_id, "direction": plan.direction, "applied": false,
                 "plan_sha256": digest, "actions": all.iter().take(MAX_ROWS).collect::<Vec<_>>(), "truncated": all.len().saturating_sub(MAX_ROWS), "counts": counts,
-                "dependents": dependents, "dependents_option": plan.dependents,
+                "dependents": dependents, "dependents_option": plan.dependents, "not_scanned": unscanned, "not_scanned_truncated": omitted,
             }));
         }
         // Lead ruling Q6: only the reviewed plan is applied.
@@ -4184,7 +4231,7 @@ impl WebHost {
         let mut reopened = None;
         for (id, action, ..) in rows.iter().filter(|r| matches!(r.1, "put" | "get")) {
             if cancel.check().is_err() {
-                let receipt = json!({"schema": "hsk.studio.web.sync_receipt@1", "site_id": site.site_id, "target_id": plan.target_id, "files": files, "complete": false});
+                let receipt = json!({"schema": "hsk.studio.web.sync_receipt@1", "site_id": site.site_id, "target_id": plan.target_id, "files": files, "complete": false, "not_scanned": unscanned, "not_scanned_truncated": omitted});
                 return Err(No("canceled", String::new(), Some(json!({"receipt": receipt}))));
             }
             let (src, dst) = if *action == "put" { (join(&root, id), join(&remote, id)) } else { (join(&remote, id), join(&root, id)) };
@@ -4222,7 +4269,8 @@ impl WebHost {
         }
         let receipt = json!({
             "schema": "hsk.studio.web.sync_receipt@1", "site_id": site.site_id, "target_id": plan.target_id, "direction": plan.direction, "plan_sha256": digest,
-            "files": files, "transferred": transferred, "failed": failed, "complete": failed == 0, "counts": counts, "dependents": dependents,
+            "files": files, "transferred": transferred, "failed": failed, "complete": failed == 0 && skipped.is_empty(), "counts": counts, "dependents": dependents,
+            "not_scanned": unscanned, "not_scanned_truncated": omitted,
         });
         if let Some(path) = first_failure {
             return Err(No("sync_failed", bounded(&path), Some(json!({"receipt": receipt}))));

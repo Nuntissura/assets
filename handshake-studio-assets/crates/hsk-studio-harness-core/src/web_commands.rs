@@ -495,9 +495,7 @@ impl WebHost {
         if patch.is_noop() {
             return no("nothing_to_change", label);
         }
-        self.locked_guard(label, &patch)?;
-        let doc = self.doc()?;
-        let (next, forward, inverse) = patched(doc, &patch, cancel)?;
+        let (next, forward, inverse) = self.guarded_patch(label, &patch, cancel)?;
         let revision = next.revision();
         self.doc = Some(next);
         self.push(Step { label, change: Change::Source { forward, inverse }, ctx: ctx.clone(), revision });
@@ -602,6 +600,7 @@ impl WebHost {
         }
         write_atomic(&path, &source)?;
         self.path = Some(path.clone());
+        self.bom |= type_bom;
         self.saved_sha256 = Some(sha);
         Ok(json!({"saved": path.to_string_lossy(), "site_record": self.site.is_some() || self.recipe.is_some(), "web": self.state_json()}))
     }
