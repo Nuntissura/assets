@@ -1274,3 +1274,53 @@ fn web_repair_open_bom_survives_move_and_save_and_detects_external_changes() {
         assert_eq!(dir.read("site/cover.png"), "picture");
     });
 }
+
+#[test]
+fn web_repair_move_classifies_long_paths_before_shortening_the_display() {
+    let dir = Scratch::new("long-skip");
+    let prefix = format!("{}/{}", "a".repeat(128), "b".repeat(128));
+    dir.write(&format!("site/{prefix}/about us.html"), b"<img src='/photo.png'>");
+    dir.write("site/photo.png", b"picture");
+    with_run(|run| {
+        define(run, &dir);
+        let moved = cmd(run, "web.move_file", json!({"from": "photo.png", "to": "cover.png"}));
+        assert_eq!(moved["receipt"]["complete"], false);
+        assert_eq!(moved["receipt"]["not_scanned"][0]["file"].as_str(), Some(&prefix[..256]));
+    });
+}
+
+#[test]
+fn web_repair_sync_distinguishes_long_skipped_names_with_the_same_prefix() {
+    let dir = Scratch::new("long-sync");
+    let prefix = format!("{}/{}", "a".repeat(128), "b".repeat(128));
+    let skipped = dir.write(&format!("site/{prefix}/about us.html"), PAGE.as_bytes());
+    dir.write("site/ok.html", PAGE.as_bytes());
+    dir.write("remote/anchor.txt", b"keep");
+    with_run(|run| {
+        define(run, &dir);
+        cmd(run, "web.remote_target", json!({"target_id": "local", "root_path": s(&dir.at("remote"))}));
+        let plan = cmd(run, "web.synchronize", json!({"direction": "put"}));
+        assert_eq!(plan["not_scanned"][0]["file"].as_str(), Some(&prefix[..256]));
+        std::fs::rename(&skipped, skipped.with_file_name("new name.html")).unwrap();
+        let revised = cmd(run, "web.synchronize", json!({"direction": "put"}));
+        assert_eq!(plan["not_scanned"], revised["not_scanned"]);
+        assert_ne!(plan["plan_sha256"], revised["plan_sha256"]);
+        assert_eq!(refused(run, "web.synchronize", json!({"direction": "put", "apply": true, "plan_sha256": plan["plan_sha256"]})), "sync_plan_changed");
+    });
+}
+
+#[test]
+fn web_repair_limits_instance_validation_to_actual_marker_comments() {
+    with_run(|run| {
+        let insert = json!({"parent": "#lead", "index": 0, "fragment": "<em>New</em>"});
+        let page = r##"<!-- #BeginLibraryItem missing --><script>const text = '<!-- InstanceBegin -->';</script><p id="lead">Text</p>"##;
+        cmd(run, "web.open", json!({"source": page}));
+        cmd(run, "web.insert_fragment", insert.clone());
+        assert!(source(run).contains("<em>New</em>Text"));
+
+        let damaged = r#"<!-- InstanceBegin template="/Templates/main.dwt" --><p id="lead">Text</p>"#;
+        cmd(run, "web.open", json!({"source": damaged}));
+        assert_eq!(refused(run, "web.insert_fragment", insert), "template_markup_invalid");
+        assert_eq!(source(run), damaged);
+    });
+}
