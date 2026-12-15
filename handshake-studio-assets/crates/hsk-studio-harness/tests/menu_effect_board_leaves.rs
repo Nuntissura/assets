@@ -141,8 +141,7 @@ fn disable_all_effects_runs_effect_toggle_on_the_selected_layers_whole_stack_as_
 }
 
 /// (2) New Board: in a whiteboard document the leaf is available and adds a board with the command's defaults as
-/// ONE undo step; undo and redo move the board. The step's name is printed, not asserted: at the lane's base
-/// `board.add` names its step through `Run::add_artboard` (reported to the lead).
+/// ONE undo step named `board.add`. Undo and redo move the board.
 #[test]
 fn new_board_runs_board_add_as_one_undo_step_in_a_whiteboard_document() {
     let mut v = new_doc(DocumentProfile::Board, None);
@@ -157,7 +156,7 @@ fn new_board_runs_board_add_as_one_undo_step_in_a_whiteboard_document() {
     let after = undo(&v);
     assert_eq!(after.len(), steps.len() + 1, "one undo step: {after:?}");
     assert_eq!(run.undo_name, Some(json!(after.last().unwrap())));
-    println!("board.add undo step name: {:?}", after.last().unwrap());
+    assert_eq!(after.last().map(String::as_str), Some("board.add"));
     let all = boards(&mut v);
     assert_eq!(all.len(), 2, "{all:?}");
     assert_eq!((all[1]["name"].as_str(), run.result["board_id"].as_str()), (Some("Board 2"), all[1]["board_id"].as_str()), "{all:?}");

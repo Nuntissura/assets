@@ -1134,22 +1134,19 @@ impl Viewer {
     }
 
     /// Replaces the children of `group` with a translated copy of the definition under `root`
-    /// with `record`'s drawn overrides applied, as one chronicle transaction (entries first).
+    /// with `record`'s drawn overrides applied. The structure and both entries undo together.
     fn redraw(&mut self, doc: &StudioDocument, group: &str, root: &str, record: &StudioComponentInstance, d: [f64; 2]) -> Result<Vec<String>, String> {
         let mut r = Redraw::new(self, doc)?;
         r.instance(group, root, &drawn_overrides(record), d)?;
         let (ventry, tentry, writes, mut notes) = r.finish(false)?;
-        // Entries first (the copies' records added; the layers then render at once), then the layers; the step takes
-        // the deleted copies' records along (`view::layer_records`).
-        let vbytes = ventry.to_bytes(&doc.document_id)?;
-        self.run.set_document_entry(vector::ENTRY, Some(vbytes)).map_err(|e| format!("design: vector entry {e}"))?;
+        let mut entries = vec![(vector::ENTRY, ventry.to_bytes(&doc.document_id)?)];
         if !tentry.layers.is_empty() {
-            let tbytes = TextEntry::to_bytes(&tentry)?;
-            self.run.set_document_entry(text::ENTRY, Some(tbytes)).map_err(|e| format!("design: text entry {e}"))?;
+            entries.push((text::ENTRY, tentry.to_bytes()?));
         }
         notes.sort();
         notes.dedup();
-        self.structure("design_instance", writes, format!("redrew instance {group}"))?;
+        let op = "design_instance";
+        self.structure_step(op, format!("redrew instance {group}"), |run| run.restructure_and_entries(op, &writes, entries))?;
         Ok(notes)
     }
 

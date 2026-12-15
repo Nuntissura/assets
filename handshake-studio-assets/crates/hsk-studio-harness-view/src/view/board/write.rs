@@ -126,7 +126,10 @@ impl Viewer {
                 || text_entry.stories.iter().any(|s| s.story_id == story)
                 || r.area_texts.iter().any(|a| a.container_layer_id == id)
                 || r.path_texts.iter().any(|p| p.path_layer_id == id)
-                || r.board_nodes.iter().any(|n| n.layer_id == id)
+                || r.board_nodes.iter().any(|n| {
+                    n.layer_id == id || matches!(&n.node, StudioBoardNodeFields::Connector { connector_start, connector_end, .. }
+                        if [connector_start, connector_end].iter().any(|e| e.node() == Some(id.as_str())))
+                })
                 || entry.live.iter().any(|l| l.layer_id == id);
             if !named {
                 return Ok(id);
@@ -145,10 +148,14 @@ impl Viewer {
         Ok(id)
     }
 
-    /// Writes `path` and `style` over the record `existing` names, in place (review F2: the step's entry
-    /// snapshot keeps the old geometry, so nothing grows with edits), else into a fresh record: its id.
+    fn board_path_shared(doc: &StudioDocument, id: &str) -> bool {
+        doc.layers.iter().filter(|l| matches!(&l.payload, Payload::Vector { path_ids } if path_ids.iter().any(|p| p == id))).nth(1).is_some()
+    }
+
+    /// Layers > Duplicate shares path ids. Detach on the first write, then reuse the private path.
     pub(super) fn board_put_path(doc: &StudioDocument, entry: &mut VectorEntry, existing: Option<&str>, path: AnchorPath, style: VectorStyle) -> Result<String, String> {
         if let Some(id) = existing
+            && !Self::board_path_shared(doc, id)
             && let Some(record) = entry.paths.iter_mut().find(|p| p.path_id == id)
         {
             *record = PathRecord::plain(id.to_owned(), path, style);
@@ -329,7 +336,7 @@ impl Viewer {
 
     /// Redraws node `node` of `c` (its outline in `rect`, its current style unless `style`) over its own
     /// path records (review F2) and keeps its area-text binding on the outline. The layer's path list
-    /// changes only when the interior lines come or go: that change, if any.
+    /// changes when shared paths detach or interior lines come or go.
     pub(super) fn board_redraw(c: &mut Ctx, node: &str, fields: &StudioBoardNodeFields, rect: &BoardRect, style: Option<VectorStyle>, lines: usize) -> Result<Option<(String, Vec<String>)>, String> {
         let old = c.layer_paths(node).ok_or_else(|| refused("board_node_unknown", node))?;
         let path = anchor_path(&outline(fields, rect)?)?;
@@ -345,9 +352,9 @@ impl Viewer {
         let mut ids = vec![id];
         match (interior, old.get(1)) {
             (Some(p), existing) => ids.push(Self::board_put_path(&c.doc, &mut c.entry, existing.map(String::as_str), p, style)?),
-            // Lines gone (a shape type change): their record leaves with them (the step's snapshot keeps it).
-            (None, Some(gone)) => c.entry.paths.retain(|p| &p.path_id != gone),
-            (None, None) => {}
+            // A shape type change can remove detail lines that another layer still draws.
+            (None, Some(gone)) if !Self::board_path_shared(&c.doc, gone) => c.entry.paths.retain(|p| &p.path_id != gone),
+            (None, _) => {}
         }
         Ok((ids != old).then(|| (node.to_owned(), ids)))
     }
@@ -361,7 +368,7 @@ impl Viewer {
     /// Reroutes every live connector attached to a node of `moved` over its own path record (`rects` hold the
     /// moved bounds): the rerouted connectors. A connector that does not resolve now (broken, degenerate:
     /// review F5) keeps its drawing and never blocks the edit; a read reports it.
-    pub(super) fn reroute(c: &mut Ctx, rects: &BTreeMap<String, BoardRect>, moved: &BTreeSet<String>) -> Result<Vec<String>, String> {
+    pub(super) fn reroute(c: &mut Ctx, rects: &BTreeMap<String, BoardRect>, moved: &BTreeSet<String>, changes: &mut Vec<(String, Vec<String>)>) -> Result<Vec<String>, String> {
         let attached: Vec<StudioBoardNode> = c
             .entry
             .records
@@ -376,9 +383,10 @@ impl Viewer {
             let style = c.style(&n.layer_id).ok_or_else(|| refused("board_node_unknown", &n.layer_id))?;
             let Ok((route, path)) = Self::connector_drawing(&n.node, rects, style.stroke_width.max(f64::MIN_POSITIVE)) else { continue };
             let own = c.layer_paths(&n.layer_id).and_then(|p| p.first().cloned());
-            let id = Self::board_put_path(&c.doc, &mut c.entry, own.as_deref(), path, style)?;
-            if own.as_deref() != Some(id.as_str()) {
-                return Err(refused("board_geometry_invalid", format!("connector {} holds no path record", n.layer_id)));
+            let own = own.ok_or_else(|| refused("board_geometry_invalid", format!("connector {} holds no path record", n.layer_id)))?;
+            let id = Self::board_put_path(&c.doc, &mut c.entry, Some(&own), path, style)?;
+            if own != id {
+                changes.push((n.layer_id.clone(), vec![id]));
             }
             let mut fields = n.node.clone();
             if let StudioBoardNodeFields::Connector { last_route, .. } = &mut fields {
@@ -435,12 +443,12 @@ impl Viewer {
             }
             text_entry = Some(te);
         }
-        let changes: Vec<(String, Vec<String>)> = Self::board_redraw(&mut c, node, &fields, &new_rect, None, line_count(&t))?.into_iter().collect();
+        let mut changes: Vec<(String, Vec<String>)> = Self::board_redraw(&mut c, node, &fields, &new_rect, None, line_count(&t))?.into_iter().collect();
         Self::set_record(&mut c, node, fields);
         if new_rect != rect {
             let mut rects = c.rects(&BTreeMap::new());
             rects.insert(node.to_owned(), new_rect);
-            Self::reroute(&mut c, &rects, &BTreeSet::from([node.to_owned()]))?;
+            Self::reroute(&mut c, &rects, &BTreeSet::from([node.to_owned()]), &mut changes)?;
         }
         let Ctx { doc, entry, .. } = c;
         let revision = self.board_commit(op, &doc, &entry, text_entry.as_ref(), &[], &changes, node)?;
@@ -525,18 +533,30 @@ impl Viewer {
         if matches!(rec.node, StudioBoardNodeFields::Section { .. }) {
             moving.extend(Self::section_members(&c, node, &rects));
         }
+        let moved = c.rects(&moving.iter().map(|m| (m.clone(), d)).collect());
+        let mut changes = Vec::new();
         for m in &moving {
-            let paths = c.layer_paths(m).ok_or_else(|| refused("board_node_unknown", m))?;
-            for p in &paths {
-                let record = c.entry.paths.iter_mut().find(|r| &r.path_id == p).ok_or_else(|| refused("vector_path_unresolved", p))?;
-                *record = PathRecord::plain(p.clone(), translated(&record.path, d), record.style);
+            let mut paths = c.layer_paths(m).ok_or_else(|| refused("board_node_unknown", m))?;
+            let mut detached = false;
+            for p in &mut paths {
+                let record = c.entry.paths.iter().find(|r| r.path_id == *p).ok_or_else(|| refused("vector_path_unresolved", p.as_str()))?;
+                let (path, style) = (translated(&record.path, d), record.style);
+                let id = Self::board_put_path(&c.doc, &mut c.entry, Some(p), path, style)?;
+                if id != *p {
+                    for a in c.entry.records.area_texts.iter_mut().filter(|a| a.container_layer_id == *m && a.container_id == *p) {
+                        a.container_id.clone_from(&id);
+                    }
+                    *p = id;
+                    detached = true;
+                }
+            }
+            if detached {
+                changes.push((m.clone(), paths));
             }
         }
-        // The records are moved already: the bounds now are the moved bounds.
-        let moved = c.rects(&BTreeMap::new());
-        let rerouted = Self::reroute(&mut c, &moved, &moving.iter().cloned().collect())?;
+        let rerouted = Self::reroute(&mut c, &moved, &moving.iter().cloned().collect(), &mut changes)?;
         let Ctx { doc, entry, .. } = c;
-        let revision = self.board_commit(op, &doc, &entry, None, &[], &[], node)?;
+        let revision = self.board_commit(op, &doc, &entry, None, &[], &changes, node)?;
         Ok(json!({"node_id": node, "moved": moving, "rerouted": rerouted, "bounds": rect_json(&BoardRect { x: to[0], y: to[1], ..rect }), "revision": revision}))
     }
 
@@ -614,7 +634,7 @@ impl Viewer {
     /// Review F6: after align, distribute or transform wrote `writes` (each layer's fresh path ids, in the
     /// order of its old ones) into `entry`, a board node's text stays bound to its outline and every connector
     /// attached to a written node reroutes over its own path record, in the same step.
-    pub(in crate::view) fn board_after_transform(&self, doc: &StudioDocument, entry: &mut VectorEntry, writes: &[(String, Vec<String>)]) -> Result<(), String> {
+    pub(in crate::view) fn board_after_transform(&self, doc: &StudioDocument, entry: &mut VectorEntry, writes: &mut Vec<(String, Vec<String>)>) -> Result<(), String> {
         let board: BTreeSet<&str> = entry.records.board_nodes.iter().map(|n| n.layer_id.as_str()).collect();
         let written: Vec<&(String, Vec<String>)> = writes.iter().filter(|(l, _)| board.contains(l.as_str())).collect();
         if written.is_empty() {
@@ -642,7 +662,7 @@ impl Viewer {
         let mut c = Ctx { doc: proj, entry: std::mem::replace(entry, VectorEntry::empty()), whiteboard: true };
         let rects = rects_of(&c.doc, &c.entry, &BTreeMap::new());
         let moved: BTreeSet<String> = written.iter().map(|(l, _)| l.clone()).collect();
-        let result = Self::reroute(&mut c, &rects, &moved);
+        let result = Self::reroute(&mut c, &rects, &moved, writes);
         *entry = c.entry;
         result.map(|_| ())
     }

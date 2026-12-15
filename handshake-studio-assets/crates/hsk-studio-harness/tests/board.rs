@@ -91,6 +91,29 @@ fn shape(v: &mut Viewer, x: f64, y: f64, label: &str) -> String {
     text(&ok(v, "board.shape_with_text.create", json!({"x": x, "y": y, "shape_type": "studio_declared:rectangle", "text": label})), "node_id")
 }
 
+#[test]
+fn board_repair_profile_flags_do_not_leak_to_a_replacement_document() {
+    let dir = Scratch::new("board-profile-reset");
+    let mut v = board_doc();
+    let blank = dir.0.join("blank.handshake");
+    v.save(&blank, false).unwrap();
+    let initial = v.menu_profile().flags;
+    assert!(!initial.contains("pixel_canvas"));
+    let layer = v.new_raster_layer("Image").unwrap();
+    v.delete_layer(&layer).unwrap();
+    assert!(v.menu_profile().flags.contains("pixel_canvas"));
+    v.open(&blank).unwrap();
+    assert_eq!(v.menu_profile().flags, initial);
+    v.new_raster_layer("Image").unwrap();
+    v.new_document(&NewDocument::new(DocumentProfile::Board, None), None).unwrap();
+    assert_eq!(v.menu_profile().flags, initial);
+    v.new_raster_layer("Image").unwrap();
+    v.close();
+    assert!(v.menu_profile().flags.is_empty());
+    v.open(&blank).unwrap();
+    assert_eq!(v.menu_profile().flags, initial);
+}
+
 fn replace_endpoint(delete_from_layers: bool) {
     let dir = Scratch::new("board-replacement");
     let mut v = board_doc();

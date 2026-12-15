@@ -10,8 +10,8 @@
 //! `artboard.add`). A board node is a layer of kind `sticky`, `shape_with_text`, `section` or `connector` whose
 //! `Payload::Vector` paths are its drawing (composite `board`): the outline first (a shape's interior lines
 //! second), with its additional fields in the vector records' `board_nodes` and its text an area-text story bound
-//! inside its outline. A redraw, a move and a reroute replace the node's path records in place (review F2):
-//! the step's entry snapshot keeps the old geometry, so nothing grows with edits.
+//! inside its outline. A redraw, a move and a reroute detach shared path records and replace private ones in
+//! place. The step's entry snapshot keeps the old geometry for undo.
 //!
 //! Connectors ([STU-WB-108]): endpoints resolve against the current bounds of their nodes; a board move, an
 //! arrange transform (`Viewer::board_after_transform`) and a resize reroute every attached connector in the same
@@ -592,9 +592,22 @@ impl Viewer {
         c.whiteboard_only()?;
         let name = name.unwrap_or_else(|| format!("Board {}", c.doc.artboards.len().saturating_add(1)));
         let [w, h] = size.or_else(|| c.doc.artboards.first().map(|a| [a.bounds.width.value, a.bounds.height.value])).unwrap_or(BOARD_DEFAULT_SIZE);
-        let ok = self.run.add_artboard(&name, w, h, at);
+        // catalog_step's receipt describes the group. Preserve the inner artboard id and refusal.
+        let mut added = Value::Null;
+        let ok = self.run.catalog_step("board.add", |run| {
+            let committed = run.add_artboard(&name, w, h, at);
+            added = run.ops().last().cloned().unwrap_or(Value::Null);
+            committed
+        });
+        if !ok && self.op_error() == "catalog_step_failed"
+            && let Some(reason) = added["error"].as_str()
+        {
+            let e = format!("board.add {name} refused: {reason}");
+            self.say(e.clone());
+            return Err(e);
+        }
         let revision = self.after_edit(ok, format!("board.add {name}"))?;
-        let id = self.last_op()["detail"]["artboard_id"].as_str().unwrap_or_default().to_owned();
+        let id = added["detail"]["artboard_id"].as_str().unwrap_or_default().to_owned();
         Ok(json!({"board_id": id, "name": name, "revision": revision}))
     }
 

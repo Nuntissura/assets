@@ -231,6 +231,8 @@ pub struct Viewer {
     context: RunContext,
     /// Menu bar, dialogs, recent files, panel visibility, hosted layout editor (module [`shell`]).
     shell: shell::ShellState,
+    /// Feature flags accumulated during this document session (STU-SHL-048).
+    menu_flags: std::collections::BTreeSet<String>,
     pub path_input: String,
     pub save_input: String,
     pub overwrite: bool,
@@ -356,6 +358,7 @@ impl Viewer {
             run: harness.run(context.clone(), cancel),
             context,
             shell: shell::ShellState::default(),
+            menu_flags: Default::default(),
             path_input: String::new(),
             save_input: String::new(),
             overwrite: false,
@@ -593,6 +596,7 @@ impl Viewer {
             }
             (bytes.clone(), None)
         };
+        self.reset_menu_flags();
         // A save over this file compares it with what was read here (lane SMB-SESSION-WRITE-SAFETY-1).
         self.run.expect_on_disk(path, &bytes);
         let opened = hsk_studio_package::read_package(

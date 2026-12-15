@@ -209,7 +209,7 @@ impl Viewer {
             writes.push((layer_id.clone(), ids));
         }
         // Lane SMB-BOARD-1 (review F6): a board node's text follows its outline and its connectors reroute.
-        self.board_after_transform(&doc, &mut entry, &writes)?;
+        self.board_after_transform(&doc, &mut entry, &mut writes)?;
         self.commit_paths(op, &writes, &entry)
     }
 

@@ -297,14 +297,33 @@ pub struct Profile {
     pub color_mode: Option<ColorMode>,
 }
 
+impl Viewer {
+    pub(super) fn reset_menu_flags(&mut self) {
+        self.menu_flags.clear();
+        self.grow_menu_flags();
+    }
+
+    pub(super) fn grow_menu_flags(&mut self) {
+        let Some(snap) = self.run.snapshot() else { return };
+        for layer in &snap.document().layers {
+            let flag = match layer.kind.as_str() {
+                "raster" => "pixel_canvas",
+                "vector" => "vector_network",
+                "text" => "text",
+                _ => continue,
+            };
+            if !self.menu_flags.contains(flag) {
+                self.menu_flags.insert(flag.to_owned());
+            }
+        }
+    }
+}
+
 impl Profile {
-    /// The profile the open document declares: `artboard` for artboards or a canvas without page spreads,
-    /// `page_spread`, `timeline` for sequences, `board` for a whiteboard document ([STU-WB-001]: `Run::whiteboard_mode`,
-    /// the mode its artboard options entry carries from creation; its boards are artboards, so `artboard` stays; an
-    /// entry that does not parse leaves the container absent); flags `pixel_canvas`, `vector_network`, `text` from its
-    /// layer kinds. It is the document's own content, so it persists through save and reopen; an undo of the step that
-    /// added a container takes the container away explicitly (not silently, [STU-SHL-048]). The site tree container
-    /// has no document record here yet (never derived). No document: empty.
+    /// Containers follow the document (including explicit undo). Layer flags grow throughout
+    /// the document session. Reopening derives them from saved layers, as the package has no
+    /// profile entry. Whiteboard mode adds the board container alongside artboard
+    /// ([STU-WB-001]). A missing or unreadable mode adds no board. Site trees have no record yet.
     pub fn of(viewer: &Viewer) -> Profile {
         let mut p = Profile::default();
         let Some(snap) = viewer.run.snapshot() else { return p };
@@ -321,15 +340,7 @@ impl Profile {
         if viewer.run.whiteboard_mode().unwrap_or(false) {
             p.containers.insert(ContainerKind::Board);
         }
-        for l in &doc.layers {
-            let flag = match l.kind.as_str() {
-                "raster" => "pixel_canvas",
-                "vector" => "vector_network",
-                "text" => "text",
-                _ => continue,
-            };
-            p.flags.insert(flag.to_owned());
-        }
+        p.flags.clone_from(&viewer.menu_flags);
         p.color_mode = ColorMode::from_folio(doc.colour_mode);
         p
     }

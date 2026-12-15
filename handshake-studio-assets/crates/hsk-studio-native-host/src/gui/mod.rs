@@ -397,7 +397,7 @@ pub struct MenuStats {
     pub refused: u64,
     /// Availability evaluations (one per context change).
     pub evaluations: u64,
-    /// Evaluations whose profile signature differed from the one before (STU-SHL-048, STU-SHL-054).
+    /// Evaluations whose profile signature or feature flags changed (STU-SHL-048, STU-SHL-054).
     pub profile_changes: u64,
     /// Tooltips shown.
     pub tips: u64,
@@ -2142,7 +2142,7 @@ impl GuiFrame {
         }
         let titles_changed = self.menu.bar.titles.iter().map(|t| &t.availability).ne(bar.titles.iter().map(|t| &t.availability));
         let signature = state.profile.signature();
-        if signature != self.menu.signature {
+        if signature != self.menu.signature || state.profile.flags != self.menu.state.profile.flags {
             self.menu.stats.profile_changes = self.menu.stats.profile_changes.saturating_add(1);
             self.menu.signature = signature;
         }

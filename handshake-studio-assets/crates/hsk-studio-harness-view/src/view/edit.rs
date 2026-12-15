@@ -675,6 +675,7 @@ impl Viewer {
     pub(super) fn after_edit(&mut self, ok: bool, what: String) -> Result<u64, String> {
         if ok {
             let revision = self.run.snapshot().map_or(0, |s| s.document().revision);
+            self.grow_menu_flags();
             self.dirty = true;
             self.say(format!("{what} (revision {revision})"));
             Ok(revision)

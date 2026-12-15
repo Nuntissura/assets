@@ -1516,6 +1516,7 @@ impl Viewer {
     /// Every document-bound surface back to no document (FILE > Close, `document.new`); the run keeps
     /// its own state.
     pub(super) fn reset_document_surfaces(&mut self) {
+        self.reset_menu_flags();
         // Lane SMB-AUDIO-OUT-MIX-1: the device and its admission permit go with the document (a new
         // document too, lane SMB-DOC-NEW-1).
         #[cfg(all(feature = "audio-batch", feature = "audio-device"))]

@@ -97,6 +97,19 @@ fn board_repair_frame_reports_flag_changes_and_retains_pixel_capability() {
     assert!(f.menu_state().profile.flags.contains("pixel_canvas"));
 }
 
+#[test]
+fn board_repair_frame_counts_a_flag_change_without_a_container_change() {
+    let scratch = Scratch::new("profile-flag");
+    let mut f = open_path(&layout_doc(&scratch.0), 1280, 800);
+    let initial = f.menu_stats().profile_changes;
+    let signature = f.menu_state().profile.signature();
+    f.edit(|v| { v.new_raster_layer("Pixel").unwrap(); });
+    f.frame().unwrap();
+    assert_eq!(f.menu_state().profile.signature(), signature);
+    assert!(f.menu_state().profile.flags.contains("pixel_canvas"));
+    assert_eq!(f.menu_stats().profile_changes, initial + 1);
+}
+
 fn invoke(f: &mut GuiFrame, id: &str) -> Outcome {
     let o = f.invoke(id).unwrap_or_else(|e| panic!("{id}: {e}")).unwrap_or_else(|| panic!("{id}: no outcome"));
     f.frame().unwrap();
