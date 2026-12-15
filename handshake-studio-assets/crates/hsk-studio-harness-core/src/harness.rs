@@ -25,6 +25,7 @@ use hsk_studio_session::{
     SEQUENCE_SETTINGS_ENTRY, SequenceEdit, Session, SessionConfig, SessionPorts,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -249,6 +250,7 @@ impl Harness {
             expectations: Vec::new(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            redo_aside: false,
             recording: None,
             quiet: false,
             pending_events: Vec::new(),
@@ -387,6 +389,30 @@ struct HistoryStep {
 }
 
 impl HistoryStep {
+    fn revision_nodes(&self, keep: &mut impl FnMut(&str)) {
+        for field in ["reads", "writes"] {
+            for item in self.inverse[field].as_array().into_iter().flatten() {
+                if let Some(id) = item["address"]["target"]["node_id"].as_str() {
+                    keep(id);
+                }
+            }
+        }
+        if let Some(step) = &self.containers {
+            for a in step.expect_artboards.iter().chain(&step.write_artboards) { keep(&a.artboard_id); }
+            for p in step.expect_spreads.iter().chain(&step.write_spreads) { keep(&p.page_spread_id); }
+        }
+        if let Some(step) = &self.layout {
+            for doc in [&step.expect, &step.write] {
+                for l in &doc.layers { keep(&l.layer_id); }
+                for a in &doc.artboards { keep(&a.artboard_id); }
+                for p in &doc.page_spreads { keep(&p.page_spread_id); }
+            }
+        }
+        if let Some(group) = &self.group {
+            for step in group { step.revision_nodes(keep); }
+        }
+    }
+
     /// The step's attribution as shown by [`Run::history`].
     fn attribution(&self) -> Value {
         json!({
@@ -445,6 +471,8 @@ pub struct Run<'a> {
     undo_stack: Vec<HistoryStep>,
     /// Redo history: the inverses of undone steps, newest last; any new edit clears it.
     redo_stack: Vec<HistoryStep>,
+    /// A compound command may still restore its saved redo history after an inner edit.
+    redo_aside: bool,
     /// The action being recorded (lane SMB-PS-ACTIONS-1, [`Run::start_recording`]).
     recording: Option<Recording>,
     /// Set while an operation runs other public operations internally (and during playback): they
@@ -539,7 +567,26 @@ impl Run<'_> {
             record["business_events"] = Value::Array(std::mem::take(&mut self.pending_events));
         }
         self.ops.push(record);
+        if ok {
+            self.retire_unreachable_revisions();
+        }
         ok
+    }
+
+    fn retire_unreachable_revisions(&mut self) {
+        let Some(session) = self.session.as_mut() else { return };
+        if self.redo_aside || session.revisions().len() <= session.revision_budget() / 2 {
+            return;
+        }
+        // Only collect ids in the current vector, even for a long history of grouped edits.
+        let mut candidates: BTreeSet<&str> = session.revisions().iter().map(|e| e.address.target.node_id.as_str()).collect();
+        let mut reachable = BTreeSet::new();
+        for step in self.undo_stack.iter().chain(&self.redo_stack) {
+            step.revision_nodes(&mut |id| {
+                if candidates.remove(id) { reachable.insert(id.to_owned()); }
+            });
+        }
+        session.retire_revisions(&reachable);
     }
 
     // ----- business events (lane SMB-BUSINESS-EVENTS-1) -------------------------------------------
@@ -856,6 +903,7 @@ impl Run<'_> {
         };
         let depth = self.undo_stack.len();
         let saved_redo = std::mem::take(&mut self.redo_stack);
+        let aside = std::mem::replace(&mut self.redo_aside, true);
         // The action's own command context: each inner command is caused by it (lane
         // SMB-BUSINESS-EVENTS-1: every inner commit emits its own event with this causation).
         let action_ctx = self.context.command(Some("action.play"), self.revision().unwrap_or(0), None);
@@ -896,6 +944,7 @@ impl Run<'_> {
                 }
             }
             self.redo_stack = saved_redo;
+            self.redo_aside = aside;
             let before = self.frames.count();
             let detail = json!({"action_id": action.action_id, "step_index": step.index, "command_id": step.command_id, "detail": extra, "rolled_back": restored});
             self.current = Some(action_ctx);
@@ -914,6 +963,7 @@ impl Run<'_> {
             self.undo_stack.push(HistoryStep { label: label.clone(), inverse: Value::Null, entry: None, timeline: None, group: Some(inner), sequences: None, containers: None, layout: None, ctx, revision });
             json!(label)
         };
+        self.redo_aside = aside;
         let skipped: Vec<u64> = action.steps.iter().filter(|s| !s.enabled).map(|s| s.index).collect();
         let before = self.frames.count();
         let detail = json!({
@@ -1353,10 +1403,13 @@ impl Run<'_> {
     fn keeping_redo_without_new_step(&mut self, step: impl FnOnce(&mut Self) -> bool) -> bool {
         let depth = self.undo_stack.len();
         let saved_redo = std::mem::take(&mut self.redo_stack);
+        let aside = std::mem::replace(&mut self.redo_aside, true);
         let ok = step(self);
         if self.undo_stack.len() <= depth {
             self.redo_stack = saved_redo;
         }
+        self.redo_aside = aside;
+        if ok { self.retire_unreachable_revisions(); }
         ok
     }
 
@@ -1636,6 +1689,7 @@ impl Run<'_> {
         self.note_unrecordable(command_id);
         let depth = self.undo_stack.len();
         let saved_redo = std::mem::take(&mut self.redo_stack);
+        let aside = std::mem::replace(&mut self.redo_aside, true);
         let ctx = self.context.command(Some(command_id), self.revision().unwrap_or(0), self.ambient_causation);
         let outer = self.ambient_causation.replace(CausationId::from(ctx.correlation()));
         self.in_catalog_step = true;
@@ -1652,6 +1706,7 @@ impl Run<'_> {
                 }
             }
             self.redo_stack = saved_redo;
+            self.redo_aside = aside;
             self.current = Some(ctx);
             return self.own_op(command_id, before, Err(if restored { "catalog_step_failed" } else { "catalog_step_rollback_failed" }));
         }
@@ -1663,6 +1718,7 @@ impl Run<'_> {
             let revision = self.revision().unwrap_or(0);
             self.undo_stack.push(HistoryStep { label: command_id.to_string(), inverse: Value::Null, entry: None, timeline: None, group: Some(inner), sequences: None, containers: None, layout: None, ctx: ctx.clone(), revision });
         }
+        self.redo_aside = aside;
         self.current = Some(ctx);
         self.own_op(command_id, before, Ok(json!({"steps": steps})))
     }

@@ -2265,9 +2265,8 @@ impl Session {
 
     /// Everything was checked; this cannot fail. After a structural edit (a placement update) the
     /// vector gains a revision-0 entry for every address chronicle seeds on the successor that the
-    /// vector lacks (the properties of a created layer). Entries of deleted layers are kept: an
-    /// undo that re-creates the layer finds its revisions where its inverse expects them (test
-    /// `layer_structure_edits_commit_undo_and_keep_revisions` in tests/structure.rs).
+    /// vector lacks (the properties of a created layer). Deleted layers keep their revisions until
+    /// the history owner retires them (tests/revision_retirement.rs, undo_across_a_retirement_recreates_the_newest_deleted_layer_at_its_true_revisions).
     fn publish(&mut self, successor: Snapshot, slots: &[Slot]) {
         let mut structural = false;
         for slot in slots {
@@ -3505,11 +3504,24 @@ impl Session {
         self.config.budgets.chronicle.revisions = revisions;
     }
 
-    /// Lane SMB-ID-STABILITY-REVISIONS-1, red commit: the signature only. Nothing is retired yet, so
-    /// tests/revision_retirement.rs fails.
+    /// Drop addresses absent from both the live document and the caller's retained history.
+    /// The caller supplies node ids reachable through undo, redo and any other held inverses.
+    /// No document edit or receipt. Pending commits pin vector indices until reconciliation.
     pub fn retire_revisions(&mut self, reachable: &BTreeSet<String>) -> usize {
-        let _ = reachable;
-        0
+        if self.receipts.values().any(|entry| matches!(entry.state, EntryState::Pending(_))) {
+            return 0;
+        }
+        let doc = self.snapshot.document();
+        let live: BTreeSet<&str> = doc.layers.iter().map(|l| l.layer_id.as_str())
+            .chain(doc.artboards.iter().map(|a| a.artboard_id.as_str()))
+            .chain(doc.page_spreads.iter().map(|p| p.page_spread_id.as_str()))
+            .collect();
+        let before = self.revisions.len();
+        self.revisions.retain(|entry| {
+            let id = entry.address.target.node_id.as_str();
+            live.contains(id) || reachable.contains(id)
+        });
+        before.saturating_sub(self.revisions.len())
     }
 
     /// Stack parent and index (0 = bottom-most) of a layer of the current revision, as chronicle's
