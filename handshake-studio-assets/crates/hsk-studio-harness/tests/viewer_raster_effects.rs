@@ -740,15 +740,25 @@ fn effect_and_adjustment_rows_run_through_the_process_with_the_callers_attributi
 
 #[test]
 fn effects_repair_uncropped_dng_preserves_long_caller_metadata() {
-    use hsk_studio_develop::{DngCompression, DngPreview};
-    let scratch = Scratch::new("effects-packet");
-    let source = scratch.0.join("photo.dng");
-    std::fs::write(&source, synthetic_dng(64, 48)).unwrap();
-    let mut viewer = open(&source);
     let packet = format!(
         r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:owner="urn:test" owner:Note="{}"/></rdf:RDF></x:xmpmeta>"#,
         "z".repeat(70_000)
     );
+    assert_opaque_dng_packet("effects-packet", &packet);
+}
+
+#[test]
+fn effects_repair_uncropped_dng_preserves_empty_rdf() {
+    let packet = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"/></x:xmpmeta>"#;
+    assert_opaque_dng_packet("effects-empty-rdf", packet);
+}
+
+fn assert_opaque_dng_packet(label: &str, packet: &str) {
+    use hsk_studio_develop::{DngCompression, DngPreview};
+    let scratch = Scratch::new(label);
+    let source = scratch.0.join("photo.dng");
+    std::fs::write(&source, synthetic_dng(64, 48)).unwrap();
+    let mut viewer = open(&source);
     viewer.set_develop_dng_xmp(Some(packet.as_bytes().to_vec())).unwrap();
     let out = scratch.0.join("uncropped.dng");
     let dng = DevelopExport::Dng { compression: DngCompression::None, preview: DngPreview::Medium, allow_dropped: true };
