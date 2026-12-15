@@ -137,5 +137,16 @@ fn command_of(id: &str, f: &Fields<'_>) -> Result<BoardCommand, CommandRefusal> 
 /// One row of this file (module docs).
 pub(super) fn run(v: &mut Viewer, id: &str, f: Fields<'_>, before: usize) -> Result<Value, CommandRefusal> {
     let command = command_of(id, &f)?;
-    v.board_command(command).map_err(|e| engine_refusal(v, before, e))
+    v.board_command(command).map_err(|e| {
+        let mut refusal = engine_refusal(v, before, e);
+        // Only a cleanly rolled-back board.add exposes the artboard refusal.
+        if id == "board.add" && refusal.code == "catalog_step_failed"
+            && let Some([.., inner, outer]) = v.run().ops().get(before..)
+            && outer["op"] == id && inner["op"] == "add_artboard"
+            && let Some(code) = inner["error"].as_str()
+        {
+            refusal.code = code.to_owned();
+        }
+        refusal
+    })
 }
