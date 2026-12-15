@@ -223,6 +223,20 @@ fn board_repair_reroute_leaves_a_duplicate_connector_intact() {
 }
 
 #[test]
+fn board_repair_add_preserves_the_public_refusal_and_both_history_stacks() {
+    let mut v = board_doc();
+    assert!(v.add_artboard("Invalid", 0.0, 20.0, None).is_err());
+    assert_eq!(v.run().ops().last().unwrap()["error"], "dimension_out_of_range");
+    ok(&mut v, "board.add", json!({"name": "First"}));
+    ok(&mut v, "board.add", json!({"name": "Second"}));
+    v.undo().unwrap();
+    let before = v.run().history();
+    let (code, detail) = call(&mut v, "board.add", json!({"width": 0, "height": 20})).unwrap_err();
+    assert_eq!(v.run().history(), before);
+    assert_eq!(code, "dimension_out_of_range", "{detail}");
+}
+
+#[test]
 fn board_repair_add_uses_the_catalog_id_for_undo() {
     let mut v = board_doc();
     ok(&mut v, "board.add", json!({"name": "Plan"}));
