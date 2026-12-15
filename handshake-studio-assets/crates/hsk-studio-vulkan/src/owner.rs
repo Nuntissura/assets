@@ -418,6 +418,8 @@ impl HostBuffer {
         out
     }
     pub(crate) fn destroy(&mut self, core: &Core) {
+        #[cfg(test)]
+        tests::DESTROYED.set(tests::DESTROYED.get() + 1);
         // SAFETY: the device is idle for this buffer (the caller waited on the fence of the last submit using it).
         unsafe {
             core.device.unmap_memory(self.memory);
@@ -521,6 +523,9 @@ impl Submitter {
             core.device.end_command_buffer(self.cmd).map_err(vk_refusal)?;
             core.device.queue_submit(core.queue, &[submit], self.fence).map_err(vk_refusal)?;
             let waited = core.device.wait_for_fences(&[self.fence], true, FENCE_TIMEOUT_NS);
+            // Exercise a failed wait without putting a real pending operation at risk on the regression path.
+            #[cfg(test)]
+            let waited = if waited.is_ok() && tests::TIMEOUT_NEXT_WAIT.replace(false) { Err(vk::Result::TIMEOUT) } else { waited };
             match waited {
                 Ok(()) => core.device.reset_fences(&[self.fence]).map_err(vk_refusal),
                 Err(vk::Result::TIMEOUT) => Err(Refusal::FenceTimeout),
@@ -1223,6 +1228,44 @@ impl Drop for Owner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        pub(super) static TIMEOUT_NEXT_WAIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        pub(super) static DESTROYED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    fn copy_timeout(readback: bool) {
+        let mut owner = Owner::open(OwnerConfig::default()).unwrap();
+        let pane = owner.create_pane(1, 1).unwrap();
+        assert_eq!(owner.upload_pane(pane, &[]), Err(Refusal::InvalidBuffer));
+        assert_eq!(owner.poisoned(), None);
+        owner.upload_pane(pane, &[1, 2, 3, 4]).unwrap();
+        assert_eq!(DESTROYED.get(), 1);
+        TIMEOUT_NEXT_WAIT.set(true);
+        let result = if readback {
+            owner.read_pane(pane).map(drop)
+        } else {
+            owner.upload_pane(pane, &[5, 6, 7, 8])
+        };
+        assert_eq!(result, Err(Refusal::FenceTimeout));
+        assert_eq!(owner.poisoned(), Some(Refusal::FenceTimeout));
+        assert_eq!(DESTROYED.get(), 1, "staging freed before completion was observed");
+        assert_eq!(owner.read_pane(pane), Err(Refusal::FenceTimeout));
+        assert_eq!(owner.upload_pane(pane, &[0; 4]), Err(Refusal::FenceTimeout));
+        assert_eq!(owner.release_pane(pane), Err(Refusal::FenceTimeout));
+        assert_eq!(DESTROYED.get(), 1);
+        drop(owner);
+        assert_eq!(DESTROYED.get(), 2, "teardown must release the retained staging buffer once");
+        let report = process_validation();
+        println!("copy timeout validation {report:?}");
+        assert_eq!(report.errors, 0);
+    }
+
+    #[test]
+    fn upload_copy_timeout_retains_staging() { copy_timeout(false); }
+
+    #[test]
+    fn readback_copy_timeout_retains_staging() { copy_timeout(true); }
 
     /// F1 (no device): only the loader's forced-disabled note is an expected loader note; any other general
     /// warning, and every validation or performance warning, counts as a warning; errors stay errors.
