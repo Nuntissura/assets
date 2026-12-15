@@ -69,6 +69,34 @@ fn layout_doc(dir: &Path) -> PathBuf {
     v.save(&out, false).unwrap_or_else(|e| panic!("save layout: {e}"));
     out
 }
+#[test]
+fn board_repair_profile_keeps_pixel_capability_after_last_layer_delete() {
+    let scratch = Scratch::new("profile-lifecycle");
+    let mut v = Viewer::new(Prefer::Cpu);
+    v.open(&layout_doc(&scratch.0)).unwrap();
+    assert!(!v.menu_profile().flags.contains("pixel_canvas"));
+    let id = v.new_raster_layer("Pixel").unwrap();
+    assert!(v.menu_profile().flags.contains("pixel_canvas"));
+    v.delete_layer(&id).unwrap();
+    assert!(v.menu_profile().flags.contains("pixel_canvas"), "deletion is not a profile reset");
+}
+
+#[test]
+fn board_repair_frame_reports_flag_changes_and_retains_pixel_capability() {
+    let scratch = Scratch::new("profile-menu");
+    let path = scratch.0.join("single.psd");
+    std::fs::write(&path, common::psd(common::W, common::H, &common::layers()[..1])).unwrap();
+    let mut f = open_path(&path, 1280, 800);
+    assert_eq!(f.rows().len(), 1);
+    assert!(f.menu_state().profile.flags.contains("pixel_canvas"));
+    assert_eq!(invoke(&mut f, &aid("studio.select.navigate_selection.first_object")), ok("layer.select"));
+    let changes = f.menu_stats().profile_changes;
+    assert_eq!(invoke(&mut f, &aid("studio.object.layer.delete_layer")), ok("layer.delete_layer"));
+    assert!(f.rows().is_empty());
+    assert!(f.menu_state().profile.flags.contains("pixel_canvas") || f.menu_stats().profile_changes > changes);
+    assert!(f.menu_state().profile.flags.contains("pixel_canvas"));
+}
+
 fn invoke(f: &mut GuiFrame, id: &str) -> Outcome {
     let o = f.invoke(id).unwrap_or_else(|e| panic!("{id}: {e}")).unwrap_or_else(|| panic!("{id}: no outcome"));
     f.frame().unwrap();

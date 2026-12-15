@@ -91,6 +91,90 @@ fn shape(v: &mut Viewer, x: f64, y: f64, label: &str) -> String {
     text(&ok(v, "board.shape_with_text.create", json!({"x": x, "y": y, "shape_type": "studio_declared:rectangle", "text": label})), "node_id")
 }
 
+fn replace_endpoint(delete_from_layers: bool) {
+    let dir = Scratch::new("board-replacement");
+    let mut v = board_doc();
+    let extra = shape(&mut v, 500.0, 40.0, "Temporary");
+    let original = text(&ok(&mut v, "board.sticky.create", json!({"x": 40, "y": 120, "text": "old"})), "node_id");
+    let line = text(&ok(&mut v, "board.connector.create", json!({
+        "start": {"position": {"x": 850, "y": 210}},
+        "end": {"endpoint_node_id": original, "magnet": "AUTO"}
+    })), "node_id");
+    let attached = node(&mut v, &line);
+    assert_eq!(attached["state"], "attached");
+    if delete_from_layers {
+        v.delete_layer(&original).unwrap();
+    } else {
+        ok(&mut v, "board.node.delete", json!({"node": original}));
+    }
+    assert_eq!(node(&mut v, &line)["state"], "broken");
+    v.undo().unwrap();
+    assert_eq!(node(&mut v, &line)["state"], "attached");
+    v.redo().unwrap();
+    v.delete_layer(&extra).unwrap();
+    let file = dir.0.join("broken.handshake");
+    v.save(&file, false).unwrap();
+    let mut w = Viewer::new(Prefer::Cpu);
+    w.open(&file).unwrap();
+    assert_eq!(node(&mut w, &line)["state"], "broken");
+    let fresh = text(&ok(&mut w, "board.sticky.create", json!({"x": 75, "y": 440, "text": "new"})), "node_id");
+    assert_eq!(node(&mut w, &line)["state"], "broken");
+    assert_ne!(fresh, original);
+    ok(&mut w, "board.node.move", json!({"node": fresh, "x": 200, "y": 350}));
+    assert_eq!(route(&node(&mut w, &line)), route(&attached));
+}
+
+#[test]
+fn board_repair_delete_preserves_a_dangling_endpoint() { replace_endpoint(false); }
+
+#[test]
+fn board_repair_layers_delete_preserves_a_dangling_endpoint() { replace_endpoint(true); }
+
+fn layer_paths(v: &Viewer, id: &str) -> Vec<Value> {
+    let layer = v.run().snapshot().unwrap().document().layers.iter().find(|l| l.layer_id == id).unwrap();
+    let payload = serde_json::to_value(&layer.payload).unwrap();
+    let entry = vector_entry(v);
+    payload["path_ids"].as_array().unwrap().iter().map(|path| {
+        entry["paths"].as_array().unwrap().iter().find(|p| p["path_id"] == *path).unwrap().clone()
+    }).collect()
+}
+
+fn independent_copy(move_node: bool) {
+    let mut v = board_doc();
+    let original = text(&ok(&mut v, "board.sticky.create", json!({"x": 3, "y": 7, "text": "idea"})), "node_id");
+    let copy = v.duplicate_layer(&original).unwrap();
+    let before = layer_paths(&v, &copy);
+    assert!(!before.is_empty());
+    assert_eq!(layer_paths(&v, &original), before);
+    if move_node {
+        ok(&mut v, "board.node.move", json!({"node": original, "x": 500, "y": 500}));
+    } else {
+        ok(&mut v, "board.node.set_fill", json!({"node": original, "fill": [10, 200, 30]}));
+    }
+    let edited = layer_paths(&v, &original);
+    assert_ne!(edited, before);
+    assert_eq!(layer_paths(&v, &copy), before);
+    v.undo().unwrap();
+    assert_eq!(layer_paths(&v, &original), before);
+    assert_eq!(layer_paths(&v, &copy), before);
+    v.redo().unwrap();
+    assert_eq!(layer_paths(&v, &original), edited);
+    assert_eq!(layer_paths(&v, &copy), before);
+}
+
+#[test]
+fn board_repair_duplicate_keeps_its_position() { independent_copy(true); }
+
+#[test]
+fn board_repair_duplicate_keeps_its_fill() { independent_copy(false); }
+
+#[test]
+fn board_repair_add_uses_the_catalog_id_for_undo() {
+    let mut v = board_doc();
+    ok(&mut v, "board.add", json!({"name": "Plan"}));
+    assert_eq!(v.run().history()["undo"].as_array().unwrap().last().unwrap(), "board.add");
+}
+
 #[test]
 fn a_board_document_starts_in_whiteboard_mode_and_board_add_is_one_undo_step() {
     let mut v = board_doc();

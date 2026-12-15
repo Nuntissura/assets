@@ -241,6 +241,31 @@ fn states(bytes: &[u8]) -> Vec<Value> {
     v["instances"].as_array().cloned().unwrap_or_default()
 }
 
+#[test]
+fn board_repair_variant_undo_restores_copy_records_and_redo_replays_them() {
+    let (_scratch, mut v, layer, property, _, other) = fig_doc("variant-redraw-history");
+    let before = snapshot(&v);
+    ok(&mut v, "design.instance.switch_variant", json!({"layer": layer, "property": property, "value": other}));
+    let after = snapshot(&v);
+    assert_ne!(before, after);
+    v.undo().unwrap();
+    assert_eq!(snapshot(&v), before, "the deleted copies must leave no text or vector records");
+    v.redo().unwrap();
+    assert_eq!(snapshot(&v), after);
+}
+
+#[test]
+fn board_repair_repeated_variant_undo_keeps_entries_level() {
+    let (_scratch, mut v, layer, property, _, other) = fig_doc("variant-redraw-growth");
+    let sizes = |v: &Viewer| (entry(v, "text").len(), entry(v, "vector").len());
+    let before = sizes(&v);
+    for _ in 0..4 {
+        ok(&mut v, "design.instance.switch_variant", json!({"layer": layer, "property": property, "value": other}));
+        v.undo().unwrap();
+    }
+    assert_eq!(sizes(&v), before);
+}
+
 /// Two variant switches leave a superseded state in the session; the saved file leaves it out, the
 /// reopen is byte-identical to the saved bytes and prunes nothing more, and the session keeps every
 /// state, so undo still returns to the superseded content's state.
