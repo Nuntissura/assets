@@ -804,17 +804,22 @@ impl Viewer {
     /// `view::layer_records`, which puts it into that step), read after the step, so it is not pruned to the document;
     /// `Ok(None)` when it holds none of them; `Err` when it names one and does not parse (the step commits without it
     /// and carries the warning `prune_skipped:raster_records`, lead ruling Q3).
-    pub(super) fn raster_records_without(bytes: Option<&[u8]>, place: Option<&PlaceState>, removed: &BTreeSet<String>) -> Result<Option<Vec<u8>>, String> {
-        let mut entry = match bytes {
+    pub(super) fn raster_records_without(run: &crate::harness::Run<'_>, place: Option<&PlaceState>, removed: &BTreeSet<String>) -> Result<Option<Vec<u8>>, String> {
+        let mut entry = match run.document_entry(ENTRY) {
             Some(bytes) => match Entry::parse(bytes) {
                 Ok(e) => e,
                 // Lead ruling Q3: an entry naming a removed layer that does not parse is a warning of the step.
                 Err(e) if removed.iter().any(|id| !id.is_empty() && bytes.windows(id.len()).any(|w| w == id.as_bytes())) => return Err(format!("does not decode: {e}")),
                 Err(_) => return Ok(None),
             },
-            None => match place.and_then(|p| p.import.clone()) {
-                Some(r) => Entry::new(r),
-                None => return Ok(None),
+            None => {
+                let import = match place {
+                    Some(p) => p.import.clone(),
+                    None => run.import_bytes(ImportRole::Records).map(serde_json::from_slice::<StudioRasterRecords>).transpose()
+                        .map_err(|e| format!("import records do not decode: {e}"))?,
+                };
+                let Some(records) = import else { return Ok(None) };
+                Entry::new(records)
             },
         };
         let held = |id: &String| removed.contains(id);

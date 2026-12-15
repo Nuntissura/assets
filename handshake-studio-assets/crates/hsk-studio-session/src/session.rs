@@ -3556,6 +3556,13 @@ impl Session {
         &self.imports
     }
 
+    /// Verified bytes of the first matching typed import, as in `Opened::import_bytes`.
+    /// Import entries stay immutable through edits, saves and checkpoints.
+    pub fn import_bytes(&self, role: hsk_studio_package::ImportRole) -> Option<&[u8]> {
+        let reference = self.imports.iter().find(|e| e.role == role)?;
+        self.quarantined.iter().find(|q| q.name == reference.name).map(|q| q.bytes.as_slice())
+    }
+
     /// Entries the package kept verbatim or could not import (opaque / unlisted).
     pub fn loss(&self) -> &[LossNote] {
         &self.loss

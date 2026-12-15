@@ -214,12 +214,12 @@ impl Before {
     }
 }
 
-/// A batch opens native bytes, so it has no viewer import state or receipt.
+/// A viewer supplies decoded import state. Batch replay borrows the same entries from the open session.
 struct Prune<'a, 'r> {
     run: &'a mut Run<'r>,
     cancel: &'a CancellationToken,
     place: Option<&'a place::PlaceState>,
-    receipt: Option<&'a serde_json::Value>,
+    receipt: Option<Cow<'a, serde_json::Value>>,
     warnings: Vec<(&'static str, String)>,
 }
 
@@ -275,7 +275,7 @@ impl Viewer {
     /// their entries inside the newest history step, when this step pushed it (module docs). `op` names the refusal
     /// record; a refused write rolls the step back and is returned. A part that cannot be pruned is a warning.
     pub(super) fn prune_removed(&mut self, op: &str, before: Before) -> Result<(), String> {
-        let mut prune = Prune { run: &mut self.run, cancel: self.cancel, place: Some(&self.place), receipt: self.receipt.as_ref(), warnings: Vec::new() };
+        let mut prune = Prune { run: &mut self.run, cancel: self.cancel, place: Some(&self.place), receipt: self.receipt.as_ref().map(Cow::Borrowed), warnings: Vec::new() };
         let result = prune.apply(op, before);
         for (part, why) in prune.warnings {
             self.prune_warning(part, &why);
@@ -309,6 +309,10 @@ impl Prune<'_, '_> {
             self.warnings.push(("no_step", "the step pushed no history step of its own".into()));
             return Ok(false);
         }
+        if self.place.is_none() {
+            self.receipt = self.run.import_bytes(hsk_studio_package::ImportRole::Receipt)
+                .and_then(|bytes| serde_json::from_slice(bytes).ok()).map(Cow::Owned);
+        }
         #[allow(unused_mut)]
         let mut entries = self.pruned_entries(after.document(), &removed, before.vector.as_deref());
         #[cfg(test)]
@@ -326,7 +330,7 @@ impl Prune<'_, '_> {
     fn pruned_entries(&mut self, after: &StudioDocument, removed: &[&StudioLayer], vector_before: Option<&[u8]>) -> Vec<(&'static str, Vec<u8>)> {
         let ids: BTreeSet<String> = removed.iter().map(|l| l.layer_id.clone()).collect();
         let mut out = Vec::new();
-        match Viewer::raster_records_without(self.run.document_entry(place::ENTRY), self.place, &ids) {
+        match Viewer::raster_records_without(self.run, self.place, &ids) {
             Ok(Some(bytes)) => out.push((place::ENTRY, bytes)),
             Ok(None) => {}
             Err(why) => self.warnings.push((place::ENTRY, why)),
@@ -426,7 +430,7 @@ impl Prune<'_, '_> {
                 candidates.extend(d.nodes.iter().filter(|n| n.node.node_kind == NodeKind::Layer && gone(&n.node.node_id)).flat_map(|n| n.style_refs.values().cloned()));
             }
         }
-        let fixed = Self::fixed_parts(self.run, self.receipt, after, &[vector::ENTRY, text::ENTRY]).and_then(|parts| {
+        let fixed = Self::fixed_parts(self.run, self.receipt.as_deref(), after, &[vector::ENTRY, text::ENTRY]).and_then(|parts| {
             let views: Vec<&[u8]> = parts.iter().map(AsRef::as_ref).collect();
             occurring(&views, &candidates, self.cancel, MAX_SCAN_BYTES).map_err(str::to_owned)
         });
@@ -524,7 +528,7 @@ impl Prune<'_, '_> {
         if !names {
             return BTreeSet::new();
         }
-        let bound: BTreeMap<String, String> = Viewer::native_bindings_in(self.run, self.receipt, union, original.clone());
+        let bound: BTreeMap<String, String> = Viewer::native_bindings_in(self.run, self.receipt.as_deref(), union, original.clone());
         let mut candidates = own_styles;
         d.nodes.retain(|n| {
             let keep = !(n.node.node_kind == NodeKind::Layer && gone(&n.node.node_id));

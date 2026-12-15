@@ -2449,6 +2449,12 @@ impl Run<'_> {
         true
     }
 
+    /// Borrow a verified import entry without reopening the package or changing the session.
+    #[cfg(feature = "import")]
+    pub fn import_bytes(&self, role: hsk_studio_package::ImportRole) -> Option<&[u8]> {
+        self.session.as_ref()?.import_bytes(role)
+    }
+
     /// The bytes of a session document entry of the working session.
     pub fn document_entry(&self, token: &str) -> Option<&[u8]> {
         self.session.as_ref()?.document_entry(token)
