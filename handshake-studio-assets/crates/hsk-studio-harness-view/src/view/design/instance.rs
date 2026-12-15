@@ -764,19 +764,21 @@ impl Viewer {
     /// records (module docs); `None` when the document has neither.
     pub(super) fn design_receipt(&self) -> Option<Receipt> {
         let doc = self.run.snapshot()?.document();
-        self.design_receipt_in(doc, self.vector_entry().ok())
+        Self::design_receipt_in(doc, self.vector_entry().ok(), self.receipt.as_ref(), self.run.document_entry(persist::ENTRY), || self.text_entry().ok())
     }
 
     /// The native bindings (instance id -> layer id) [`Self::design_receipt`] reads over `doc` and `ventry` (lane
     /// SMB-FIX-LAYER-RECORD-PRUNE-1: `view::layer_records` reads them after a structure step over the document that
     /// still holds the removed layers).
-    pub(in crate::view) fn native_bindings_in(&self, doc: &StudioDocument, ventry: VectorEntry) -> BTreeMap<String, String> {
-        self.design_receipt_in(doc, Some(ventry)).map(|r| r.bindings.iter().filter(|b| b.native).map(|b| (b.instance_id.clone(), b.layer_id.clone())).collect()).unwrap_or_default()
+    pub(in crate::view) fn native_bindings_in(run: &crate::harness::Run<'_>, receipt: Option<&Value>, doc: &StudioDocument, ventry: VectorEntry) -> BTreeMap<String, String> {
+        // Text affects origins only. The prune needs just the native instance and layer IDs.
+        Self::design_receipt_in(doc, Some(ventry), receipt, run.document_entry(persist::ENTRY), || None)
+            .map(|r| r.bindings.iter().filter(|b| b.native).map(|b| (b.instance_id.clone(), b.layer_id.clone())).collect()).unwrap_or_default()
     }
 
     /// [`Self::design_receipt`] over `doc` and the vector entry `ventry` (`None`: unreadable).
-    fn design_receipt_in(&self, doc: &StudioDocument, ventry: Option<VectorEntry>) -> Option<Receipt> {
-        let fig = receipt_design(self.receipt.as_ref());
+    fn design_receipt_in(doc: &StudioDocument, ventry: Option<VectorEntry>, receipt: Option<&Value>, states: Option<&[u8]>, text: impl FnOnce() -> Option<TextEntry>) -> Option<Receipt> {
+        let fig = receipt_design(receipt);
         let Some(mut authored) = ventry.as_ref().and_then(|e| e.design.clone()).filter(authors_components) else { return fig };
         settle(&mut authored, doc);
         let mut r = fig.unwrap_or_else(|| Receipt {
@@ -801,15 +803,13 @@ impl Viewer {
         r.records.nodes.extend(authored.nodes.iter().filter(|n| !n.component_property_references.is_empty() && !known.contains(&n.node.node_id)).cloned());
         r.native = authored.component_instances.iter().map(|i| (i.instance_id.clone(), i.clone())).collect();
         let ventry = ventry.unwrap_or_else(VectorEntry::empty);
-        let tentry = self.text_entry().unwrap_or_else(|_| TextEntry::empty(&doc.document_id));
+        let tentry = text().unwrap_or_else(|| TextEntry::empty(&doc.document_id));
         for k in authored.components.iter().map(|k| (&k.component_id, &k.layer_id)).chain(authored.component_sets.iter().map(|s| (&s.component_id, &s.layer_id))) {
             r.origins.insert(k.0.clone(), (origin_of_layer(doc, &ventry, &tentry, k.1), true));
         }
         // Bindings: the states of the `design` entry naming an authored instance on a group layer the
         // document holds (read leniently: Folio validates the entry where it is read for commands).
-        let states = self
-            .run
-            .document_entry(persist::ENTRY)
+        let states = states
             .filter(|b| b.len() <= MAX_BINDING_BYTES)
             .and_then(|b| serde_json::from_slice::<StudioDesignStateRecords>(b).ok())
             .map(|s| s.instances)

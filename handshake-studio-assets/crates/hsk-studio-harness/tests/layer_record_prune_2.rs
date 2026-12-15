@@ -181,3 +181,65 @@ fn a_batch_that_plays_a_recorded_delete_writes_no_record_of_the_deleted_layers()
     let kept_after: Vec<Vec<String>> = kept.iter().map(|id| records_of(&entries_out, id)).collect();
     assert_eq!(kept_after, kept_records, "the records of the layers the batch kept are the input's, byte for byte");
 }
+
+#[test]
+fn batch_action_prunes_readable_entries_and_reports_an_unreadable_part_once() {
+    let scratch = Scratch::new("prune2-action");
+    let source = scratch.0.join("paper.psd");
+    std::fs::write(&source, solid_psd(96, 64, "paper", [255, 255, 255])).unwrap();
+    let mut v = Viewer::new(Prefer::Cpu);
+    v.open(&source).unwrap();
+    let gone = family(&mut v, &scratch, "delete", 4.0);
+    let original = scratch.0.join("original.handshake");
+    v.save(&original, false).unwrap();
+    drop(v);
+    let h = Harness::new(Selection { providers: vec!["chronicle.patch".to_string()], ..Selection::default() }).unwrap();
+    let cancel = CancellationToken::default();
+    let mut run = h.run(asset_local_test_context(), &cancel);
+    assert!(run.open_path(&original));
+    let malformed = gone.join(",").into_bytes();
+    run.set_document_entry("raster_records", Some(malformed.clone())).unwrap();
+    let input = scratch.0.join("input.handshake");
+    assert!(run.save_new(&input));
+    let out = scratch.0.join("out");
+    let mut second = delete_step(&gone[1..]);
+    second.index = 1;
+    let action = hsk_studio_harness_core::ActionRecord {
+        action_id: "SACT-019abcde-0000-7000-8000-0000000000b1".into(),
+        index: 0,
+        name: "delete".into(),
+        function_key_index: 0,
+        shift_modifier: false,
+        command_modifier: false,
+        color_index: 0,
+        expanded: false,
+        declared_step_count: 2,
+        steps: vec![delete_step(&gone[..1]), second],
+    };
+    let job = BatchJob {
+        job_id: "prune-2-action".into(),
+        source_set: SourceSet::ExplicitFileList(vec![input.to_string_lossy().into_owned()]),
+        applied_automation: Automation::Action(action),
+        output_targets: vec![OutputTarget { format_id: "handshake".into(), export_recipe_id: None, destination: out.to_string_lossy().into_owned(), colour_profile_policy: None, resize_policy: None, overwrite_policy: OverwritePolicy::Rename }],
+        filename_template: vec![TemplateToken::OriginalFilename],
+        error_policy: ErrorPolicy::StopOnFirstError,
+        concurrency: 1,
+        post_processing: vec![],
+    };
+    let job_file = scratch.0.join("action.json");
+    std::fs::write(&job_file, job.export()).unwrap();
+    let args = ["batch", job_file.to_str().unwrap(), "--provider", "chronicle.patch"].map(str::to_string);
+    let ran = cli::run(&args);
+    assert_eq!(ran.exit, 0, "{}", ran.stdout);
+    let result: Value = serde_json::from_str(&ran.stdout).unwrap();
+    let report = &result["report"];
+    assert_eq!(report["receipts"][0]["automation"]["warnings"], json!(["prune_skipped:raster_records"]));
+    assert_eq!(report["warnings"], json!([{"code": "prune_skipped:raster_records", "input_path": input}]));
+    assert!(run.open_path(&out.join("input.handshake")));
+    assert_eq!(run.document_entry("raster_records"), Some(malformed.as_slice()));
+    assert!(!run.snapshot().unwrap().document().layers.iter().any(|l| gone.contains(&l.layer_id)));
+    for (token, id) in ["vector", "text"].iter().zip(&gone) {
+        let bytes = run.document_entry(token).unwrap();
+        assert!(!bytes.windows(id.len()).any(|w| w == id.as_bytes()), "{token} still mentions {id}");
+    }
+}

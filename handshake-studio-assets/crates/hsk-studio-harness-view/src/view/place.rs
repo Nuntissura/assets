@@ -804,15 +804,15 @@ impl Viewer {
     /// `view::layer_records`, which puts it into that step), read after the step, so it is not pruned to the document;
     /// `Ok(None)` when it holds none of them; `Err` when it names one and does not parse (the step commits without it
     /// and carries the warning `prune_skipped:raster_records`, lead ruling Q3).
-    pub(super) fn raster_records_without(&self, removed: &BTreeSet<String>) -> Result<Option<Vec<u8>>, String> {
-        let mut entry = match self.run.document_entry(ENTRY) {
+    pub(super) fn raster_records_without(bytes: Option<&[u8]>, place: Option<&PlaceState>, removed: &BTreeSet<String>) -> Result<Option<Vec<u8>>, String> {
+        let mut entry = match bytes {
             Some(bytes) => match Entry::parse(bytes) {
                 Ok(e) => e,
                 // Lead ruling Q3: an entry naming a removed layer that does not parse is a warning of the step.
                 Err(e) if removed.iter().any(|id| !id.is_empty() && bytes.windows(id.len()).any(|w| w == id.as_bytes())) => return Err(format!("does not decode: {e}")),
                 Err(_) => return Ok(None),
             },
-            None => match self.place.import.clone() {
+            None => match place.and_then(|p| p.import.clone()) {
                 Some(r) => Entry::new(r),
                 None => return Ok(None),
             },

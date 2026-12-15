@@ -1,8 +1,8 @@
 //! Records never outlive their layer (lane SMB-FIX-LAYER-RECORD-PRUNE-1; common lead ruling 5 and the lead direction of
 //! 2026-11-13: a deleted object's records are removed in the same undo step as the object, and undo restores both).
 //!
-//! Every structure step runs through [`Viewer::structure_step`] (or [`Viewer::before_structure`] and
-//! [`Viewer::prune_removed`] around a step that keeps its own refusal form). After the step commits, the records keyed
+//! Viewer edits use [`Viewer::structure_step`] or [`Viewer::before_structure`] and [`Viewer::prune_removed`].
+//! Viewer-enabled batches use [`Viewer::restructure_with_prune`]. After the step commits, the records keyed
 //! to the layers it removed (present before the step, absent after it; a layer the step makes again under the same id
 //! keeps its records) leave the `raster_records`, `vector` and `text` entries INSIDE that same history step
 //! (`Run::entries_into_newest_step`: one group step under the step's own label, command id and context). Undo restores
@@ -203,6 +203,26 @@ fn named_paths(doc: &StudioDocument, entry: &VectorEntry) -> BTreeSet<String> {
 /// was skipped.
 type Part = Result<Option<Vec<u8>>, String>;
 
+fn undo_depth(run: &Run<'_>) -> usize {
+    run.history()["undo"].as_array().map_or(0, Vec::len)
+}
+
+impl Before {
+    fn capture(run: &Run<'_>) -> Self {
+        let vector = if vector::entry_persistable() { run.document_entry(vector::ENTRY).map(<[u8]>::to_vec) } else { None };
+        Self { snapshot: run.snapshot().cloned(), depth: undo_depth(run), vector }
+    }
+}
+
+/// A batch opens native bytes, so it has no viewer import state or receipt.
+struct Prune<'a, 'r> {
+    run: &'a mut Run<'r>,
+    cancel: &'a CancellationToken,
+    place: Option<&'a place::PlaceState>,
+    receipt: Option<&'a serde_json::Value>,
+    warnings: Vec<(&'static str, String)>,
+}
+
 impl Viewer {
     /// The warnings of the structure steps since the last driven row (`run_command` clears them): `prune_skipped:<entry>`
     /// for an entry whose records of removed layers could not be pruned in the step (module docs), `prune_skipped:no_step`
@@ -213,12 +233,24 @@ impl Viewer {
 
     /// The state before a structure step, for [`Self::prune_removed`].
     pub(super) fn before_structure(&self) -> Before {
-        let vector = if vector::entry_persistable() { self.run.document_entry(vector::ENTRY).map(<[u8]>::to_vec) } else { None };
-        Before { snapshot: self.run.snapshot().cloned(), depth: self.undo_depth(), vector }
+        Before::capture(&self.run)
     }
 
-    fn undo_depth(&self) -> usize {
-        self.run.history()["undo"].as_array().map_or(0, Vec::len)
+    /// Host callback for each played restructure, before the action groups its history.
+    pub fn restructure_with_prune(run: &mut Run<'_>, op: &str, writes: &[crate::PlacementWrite], cancel: &CancellationToken, warnings: &mut Vec<String>) -> bool {
+        let before = Before::capture(run);
+        if !run.restructure(op, writes) {
+            return false;
+        }
+        let mut prune = Prune { run, cancel, place: None, receipt: None, warnings: Vec::new() };
+        let ok = prune.apply(op, before).is_ok();
+        for (part, _) in prune.warnings {
+            let code = format!("prune_skipped:{part}");
+            if !warnings.contains(&code) {
+                warnings.push(code);
+            }
+        }
+        ok
     }
 
     /// Runs the structure step `step` (true: committed) as [`Self::after_edit`] reports it, then removes the records of
@@ -243,15 +275,39 @@ impl Viewer {
     /// their entries inside the newest history step, when this step pushed it (module docs). `op` names the refusal
     /// record; a refused write rolls the step back and is returned. A part that cannot be pruned is a warning.
     pub(super) fn prune_removed(&mut self, op: &str, before: Before) -> Result<(), String> {
-        let (Some(snapshot), Some(after)) = (before.snapshot.as_ref(), self.run.snapshot().cloned()) else { return Ok(()) };
+        let mut prune = Prune { run: &mut self.run, cancel: self.cancel, place: Some(&self.place), receipt: self.receipt.as_ref(), warnings: Vec::new() };
+        let result = prune.apply(op, before);
+        for (part, why) in prune.warnings {
+            self.prune_warning(part, &why);
+        }
+        match result {
+            Ok(changed) => {
+                if changed {
+                    self.place_sync();
+                }
+                Ok(())
+            }
+            Err(()) => {
+                let e = format!("{op}: the records of the removed layers were refused, the step is rolled back: {}", self.op_error());
+                self.say(e.clone());
+                Err(e)
+            }
+        }
+    }
+}
+
+impl Prune<'_, '_> {
+    /// True if entries changed. A refused write has already rolled the structure step back.
+    fn apply(&mut self, op: &str, before: Before) -> Result<bool, ()> {
+        let (Some(snapshot), Some(after)) = (before.snapshot.as_ref(), self.run.snapshot().cloned()) else { return Ok(false) };
         let present: BTreeSet<&str> = after.document().layers.iter().map(|l| l.layer_id.as_str()).collect();
         let removed: Vec<&StudioLayer> = snapshot.document().layers.iter().filter(|l| !present.contains(l.layer_id.as_str())).collect();
         if removed.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
-        if self.undo_depth() != before.depth.saturating_add(1) {
-            self.prune_warning("no_step", "the step pushed no history step of its own");
-            return Ok(());
+        if undo_depth(self.run) != before.depth.saturating_add(1) {
+            self.warnings.push(("no_step", "the step pushed no history step of its own".into()));
+            return Ok(false);
         }
         #[allow(unused_mut)]
         let mut entries = self.pruned_entries(after.document(), &removed, before.vector.as_deref());
@@ -260,16 +316,9 @@ impl Viewer {
             entries.push(("no_such_entry_token", Vec::new()));
         }
         if entries.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
-        if self.run.entries_into_newest_step(op, entries) {
-            self.place_sync();
-            Ok(())
-        } else {
-            let e = format!("{op}: the records of the removed layers were refused, the step is rolled back: {}", self.op_error());
-            self.say(e.clone());
-            Err(e)
-        }
+        self.run.entries_into_newest_step(op, entries).then_some(true).ok_or(())
     }
 
     /// The entries without the records of `removed`, each only when it changed (raster, vector, text order); a part
@@ -277,46 +326,50 @@ impl Viewer {
     fn pruned_entries(&mut self, after: &StudioDocument, removed: &[&StudioLayer], vector_before: Option<&[u8]>) -> Vec<(&'static str, Vec<u8>)> {
         let ids: BTreeSet<String> = removed.iter().map(|l| l.layer_id.clone()).collect();
         let mut out = Vec::new();
-        match self.raster_records_without(&ids) {
+        match Viewer::raster_records_without(self.run.document_entry(place::ENTRY), self.place, &ids) {
             Ok(Some(bytes)) => out.push((place::ENTRY, bytes)),
             Ok(None) => {}
-            Err(why) => self.prune_warning(place::ENTRY, &why),
+            Err(why) => self.warnings.push((place::ENTRY, why)),
         }
         let (vector, text) = self.pruned_vector_and_text(after, removed, &ids, vector_before);
         match vector {
             Ok(Some(bytes)) => out.push((vector::ENTRY, bytes)),
             Ok(None) => {}
-            Err(why) => self.prune_warning(vector::ENTRY, &why),
+            Err(why) => self.warnings.push((vector::ENTRY, why)),
         }
         match text {
             Ok(Some(bytes)) => out.push((text::ENTRY, bytes)),
             Ok(None) => {}
-            Err(why) => self.prune_warning(text::ENTRY, &why),
+            Err(why) => self.warnings.push((text::ENTRY, why)),
         }
         out
     }
 
     /// The bytes every reference scan of one prune reads besides the two entries it may write: every other session
     /// document entry, the document after the step (or the projection `doc` a caller passes) and the import receipt.
-    fn fixed_parts<'a>(&'a self, doc: &StudioDocument, skip: &[&str]) -> Result<Vec<Cow<'a, [u8]>>, String> {
-        let mut parts: Vec<Cow<'a, [u8]>> = hsk_studio_session::DOCUMENT_ENTRY_TOKENS.iter().filter(|t| !skip.contains(t)).filter_map(|t| self.run.document_entry(t)).map(Cow::Borrowed).collect();
+    fn fixed_parts<'a>(run: &'a Run<'_>, receipt: Option<&serde_json::Value>, doc: &StudioDocument, skip: &[&str]) -> Result<Vec<Cow<'a, [u8]>>, String> {
+        let mut parts: Vec<Cow<'a, [u8]>> = hsk_studio_session::DOCUMENT_ENTRY_TOKENS.iter().filter(|t| !skip.contains(t)).filter_map(|t| run.document_entry(t)).map(Cow::Borrowed).collect();
         parts.push(Cow::Owned(serde_json::to_vec(doc).map_err(|e| format!("document: {e}"))?));
-        if let Some(r) = &self.receipt {
+        if let Some(r) = receipt {
             parts.push(Cow::Owned(serde_json::to_vec(r).map_err(|e| format!("receipt: {e}"))?));
         }
         Ok(parts)
     }
+}
 
+impl Viewer {
     /// Lead ruling Q6: the path ids of `candidates` that a projected document `doc`, any session document entry but the
     /// vector entry, the import receipt or `own` (the vector entry without the candidates) names. A scan that cannot run
     /// keeps every candidate (`Err`).
     pub(in crate::view) fn referenced_paths(&self, doc: &StudioDocument, candidates: &BTreeSet<String>, own: &[u8]) -> Result<BTreeSet<String>, String> {
-        let mut parts = self.fixed_parts(doc, &[vector::ENTRY])?;
+        let mut parts = Prune::fixed_parts(&self.run, self.receipt.as_ref(), doc, &[vector::ENTRY])?;
         parts.push(Cow::Borrowed(own));
         let views: Vec<&[u8]> = parts.iter().map(AsRef::as_ref).collect();
         occurring(&views, candidates, self.cancel, MAX_SCAN_BYTES).map_err(str::to_owned)
     }
+}
 
+impl Prune<'_, '_> {
     /// The pruned vector and text entries (module docs), each `Ok(None)` when unchanged and `Err` when skipped.
     fn pruned_vector_and_text(&self, after: &StudioDocument, removed: &[&StudioLayer], ids: &BTreeSet<String>, vector_before: Option<&[u8]>) -> (Part, Part) {
         let gone = |id: &str| ids.contains(id);
@@ -373,7 +426,7 @@ impl Viewer {
                 candidates.extend(d.nodes.iter().filter(|n| n.node.node_kind == NodeKind::Layer && gone(&n.node.node_id)).flat_map(|n| n.style_refs.values().cloned()));
             }
         }
-        let fixed = self.fixed_parts(after, &[vector::ENTRY, text::ENTRY]).and_then(|parts| {
+        let fixed = Self::fixed_parts(self.run, self.receipt, after, &[vector::ENTRY, text::ENTRY]).and_then(|parts| {
             let views: Vec<&[u8]> = parts.iter().map(AsRef::as_ref).collect();
             occurring(&views, &candidates, self.cancel, MAX_SCAN_BYTES).map_err(str::to_owned)
         });
@@ -471,7 +524,7 @@ impl Viewer {
         if !names {
             return BTreeSet::new();
         }
-        let bound: BTreeMap<String, String> = self.native_bindings_in(union, original.clone());
+        let bound: BTreeMap<String, String> = Viewer::native_bindings_in(self.run, self.receipt, union, original.clone());
         let mut candidates = own_styles;
         d.nodes.retain(|n| {
             let keep = !(n.node.node_kind == NodeKind::Layer && gone(&n.node.node_id));
@@ -517,7 +570,9 @@ impl Viewer {
         TextEntry::decode(&pruned, after, self.cancel).map_err(|e| format!("the pruned entry does not decode: {e}"))?;
         Ok(Some(pruned))
     }
+}
 
+impl Viewer {
     /// Lead ruling Q2 (2026-11-13): a replacement (knife, shape builder, blob brush, pathfinder) of `layers` refuses
     /// typed `structure_would_drop_dependents` when one of them is the source of a clip or mask another layer carries
     /// or carries area or path text, naming those dependents; nothing changes. (Carrying them over is a next-lane
@@ -776,6 +831,44 @@ pub(super) mod tests {
         v.redo().unwrap();
         assert_eq!(v.run.document_entry(vector::ENTRY).unwrap(), entry.as_slice(), "redo removes both again");
         assert_eq!(filter_stacks(&v, &bystander), kept);
+    }
+
+    #[test]
+    fn played_restructures_prune_before_grouping_and_roll_back_on_either_fault() {
+        use hsk_studio_harness_core::PlayMode;
+        let mut v = viewer();
+        v.set_vector_tool(vector::VectorTool { fill_on: true, fill: [200, 0, 0], stroke_on: false, ..vector::VectorTool::default() });
+        let a = filtered_shape(&mut v, [10.0, 10.0], [30.0, 30.0]);
+        let b = filtered_shape(&mut v, [60.0, 10.0], [80.0, 30.0]);
+        let keep = filtered_shape(&mut v, [100.0, 10.0], [120.0, 30.0]);
+        let kept = filter_stacks(&v, &keep);
+        assert_eq!(kept.len(), 1);
+        let before = vector_state(&v);
+        let depth = history(&v).0;
+        let play = |v: &mut Viewer, steps| v.run.play_action_with_restructure(&action(steps), PlayMode::Headless, Some(Viewer::restructure_with_prune));
+        assert!(play(&mut v, vec![delete_step(0, &a), delete_step(1, &b)]));
+        let after = vector_state(&v);
+        assert!(!mentions(&after.1, &set(&[&a, &b])));
+        assert_eq!(filter_stacks(&v, &keep), kept);
+        assert_eq!(history(&v), (depth.saturating_add(1), 0));
+        assert!(v.run.undo());
+        assert_eq!(vector_state(&v), before);
+        let prior = v.run.history();
+
+        // A later reference fault and an entry-write refusal must both preserve even the old redo.
+        assert!(!play(&mut v, vec![delete_step(0, &a), delete_step(1, &a)]));
+        assert_eq!(v.run.ops().last().unwrap()["error"], "action_step_reference_unresolved");
+        assert_eq!(vector_state(&v), before);
+        assert_eq!(v.run.history(), prior);
+        REFUSE_WRITE.with(|c| c.set(true));
+        let ok = play(&mut v, vec![delete_step(0, &b)]);
+        REFUSE_WRITE.with(|c| c.set(false));
+        assert!(!ok);
+        assert_eq!(v.run.ops().last().unwrap()["error"], "action_step_failed");
+        assert_eq!(vector_state(&v), before);
+        assert_eq!(v.run.history(), prior);
+        assert!(v.run.redo());
+        assert_eq!(vector_state(&v), after);
     }
 
     #[test]

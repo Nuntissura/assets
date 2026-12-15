@@ -451,6 +451,10 @@ struct Expectation {
     expected: Value,
 }
 
+/// A playback host can wrap a restructure on the original run to join dependent entry writes
+/// to the new history step. Return false on refusal and append only distinct warning codes.
+pub type ActionRestructure = fn(&mut Run<'_>, &str, &[PlacementWrite], &CancellationToken, &mut Vec<String>) -> bool;
+
 /// An in-progress workflow. Every public method records exactly one operation record and returns
 /// whether it succeeded.
 pub struct Run<'a> {
@@ -850,8 +854,13 @@ impl Run<'_> {
     /// values and the undo/redo history are as before (the revision advances). Success leaves ONE
     /// undo step, `action <name>`. One record `action_play` after the steps' records.
     pub fn play_action(&mut self, action: &ActionRecord, mode: PlayMode) -> bool {
+        self.play_action_with_restructure(action, mode, None)
+    }
+
+    /// Like [`Self::play_action`], with an optional host wrapper for each enabled restructure.
+    pub fn play_action_with_restructure(&mut self, action: &ActionRecord, mode: PlayMode, restructure: Option<ActionRestructure>) -> bool {
         self.note_unrecordable("action.play");
-        self.quietly(|run| run.play_inner(action, mode))
+        self.quietly(|run| run.play_inner(action, mode, restructure))
     }
 
     fn play_refusal(&mut self, before: usize, code: &'static str, detail: Value) -> bool {
@@ -862,7 +871,7 @@ impl Run<'_> {
         ok
     }
 
-    fn play_inner(&mut self, action: &ActionRecord, mode: PlayMode) -> bool {
+    fn play_inner(&mut self, action: &ActionRecord, mode: PlayMode, restructure: Option<ActionRestructure>) -> bool {
         if self.session.is_none() {
             let before = self.frames.count();
             return self.push("action_play", before, Err("not_open"), None, None);
@@ -909,6 +918,7 @@ impl Run<'_> {
         let action_ctx = self.context.command(Some("action.play"), self.revision().unwrap_or(0), None);
         self.ambient_causation = Some(CausationId::from(action_ctx.correlation()));
         let mut fault: Option<(&'static str, &action::ActionStep, Value)> = None;
+        let mut warnings = Vec::new();
         for (step, call) in calls {
             if self.cancel.check().is_err() {
                 fault = Some(("canceled", step, Value::Null));
@@ -924,7 +934,13 @@ impl Run<'_> {
                 Call::SetOpacity { layer, percent } => self.set_opacity(&layer, percent, None),
                 Call::SetBlendMode { layer, mode } => self.set_blend_mode(&layer, mode, None),
                 Call::PanelSet { layer, control, value } => self.panel_set(&layer, &control, &value, None),
-                Call::Restructure { op, writes } => self.restructure(&op, &writes),
+                Call::Restructure { op, writes } => match restructure {
+                    Some(step) => {
+                        let cancel = self.cancel;
+                        step(self, &op, &writes, cancel, &mut warnings)
+                    }
+                    None => self.restructure(&op, &writes),
+                },
             };
             if !ok {
                 let cause = self.ops.last().map_or(Value::Null, |o| o["error"].clone());
@@ -966,10 +982,13 @@ impl Run<'_> {
         self.redo_aside = aside;
         let skipped: Vec<u64> = action.steps.iter().filter(|s| !s.enabled).map(|s| s.index).collect();
         let before = self.frames.count();
-        let detail = json!({
+        let mut detail = json!({
             "action_id": action.action_id, "name": action.name, "steps_played": enabled.len(), "skipped": skipped,
             "dialogs_not_shown": dialogs_not_shown, "history_label": history_label,
         });
+        if !warnings.is_empty() {
+            detail["warnings"] = json!(warnings);
+        }
         self.own_op("action_play", before, Ok(detail))
     }
 

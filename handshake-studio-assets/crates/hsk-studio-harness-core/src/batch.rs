@@ -31,7 +31,7 @@
 
 use crate::action::{self, ActionRecord, ActionStep, DecodeError, DialogOption, Obj, PlayMode, parse_strict};
 use crate::context::RunContext;
-use crate::harness::{Harness, Run};
+use crate::harness::{ActionRestructure, Harness, Run};
 use hsk_studio_accord::{CancellationToken, DomainId};
 use hsk_studio_session::{Action as JobAction, Cost, JobPort, JobScope, JobTicket};
 use serde_json::{Value, json};
@@ -840,6 +840,7 @@ impl Failure {
 /// What one attempt produced (also on failure: identity and targets so far).
 #[derive(Default)]
 struct Attempt {
+    warnings: Vec<Value>,
     input_bytes: Option<u64>,
     content_digest: Option<Value>,
     digest_note: Option<String>,
@@ -849,6 +850,11 @@ struct Attempt {
 /// Runs the job: start checks, then every input in order. `Err` only when the job refused to
 /// start (nothing touched); per-input failures are receipts under the error policy.
 pub fn run_batch(harness: &Harness, job: &BatchJob, ports: BatchPorts<'_>, cancel: &CancellationToken) -> Result<BatchReport, BatchRefusal> {
+    run_batch_with_restructure(harness, job, ports, cancel, None)
+}
+
+/// Run a batch with the same optional host restructure wrapper for actions and command sequences.
+pub fn run_batch_with_restructure(harness: &Harness, job: &BatchJob, ports: BatchPorts<'_>, cancel: &CancellationToken, restructure: Option<ActionRestructure>) -> Result<BatchReport, BatchRefusal> {
     let mut warnings = check_start(job)?;
     let inputs = enumerate(job, &mut warnings)?;
     let BatchPorts { jobs, context, mut on_state, mut exporter } = ports;
@@ -881,7 +887,7 @@ pub fn run_batch(harness: &Harness, job: &BatchJob, ports: BatchPorts<'_>, cance
         let (attempt, failure) = loop {
             attempts = attempts.saturating_add(1);
             let mut attempt = Attempt::default();
-            let result = process(harness, job, &context, jobs.as_ref(), cancel, input, position, &mut written, &mut attempt, exporter.as_deref_mut());
+            let result = process(harness, job, &context, jobs.as_ref(), cancel, input, position, &mut written, &mut attempt, exporter.as_deref_mut(), restructure);
             match result {
                 Ok(()) => break (attempt, None),
                 Err(f) if f.retryable && attempts < max_attempts && f.code != "canceled" => {
@@ -915,6 +921,10 @@ pub fn run_batch(harness: &Harness, job: &BatchJob, ports: BatchPorts<'_>, cance
             quarantined_to: None,
             elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         };
+        if !attempt.warnings.is_empty() {
+            warnings.extend(attempt.warnings.iter().map(|code| json!({"code": code, "input_path": receipt.input_path})));
+            receipt.automation["warnings"] = Value::Array(attempt.warnings);
+        }
         state.done = state.done.saturating_add(1);
         if failure.is_none() {
             state.succeeded = state.succeeded.saturating_add(1);
@@ -977,6 +987,7 @@ fn process(
     written: &mut BTreeSet<PathBuf>,
     out: &mut Attempt,
     mut exporter: Option<&mut (dyn TargetExporter + '_)>,
+    restructure: Option<ActionRestructure>,
 ) -> Result<(), Failure> {
     let meta = std::fs::metadata(input).map_err(|_| Failure::before_output("read", "input_unreadable"))?;
     if !meta.is_file() {
@@ -1011,7 +1022,7 @@ fn process(
     };
     let played = match &job.applied_automation {
         Automation::None => true,
-        Automation::Action(a) => run.play_action(a, PlayMode::Headless),
+        Automation::Action(a) => run.play_action_with_restructure(a, PlayMode::Headless, restructure),
         Automation::CommandSequence(steps) => {
             let a = ActionRecord {
                 action_id: job.applied_automation.owner_id(&job.job_id),
@@ -1025,11 +1036,16 @@ fn process(
                 declared_step_count: u64::try_from(steps.len()).unwrap_or(u64::MAX),
                 steps: steps.clone(),
             };
-            run.play_action(&a, PlayMode::Headless)
+            run.play_action_with_restructure(&a, PlayMode::Headless, restructure)
         }
     };
     if !played {
         return Err(Failure::before_output("automation", last_error(&run, "automation_failed")));
+    }
+    if let Some(record) = run.ops().last().filter(|o| o["op"] == "action_play")
+        && let Some(codes) = record["detail"]["warnings"].as_array()
+    {
+        out.warnings.clone_from(codes);
     }
     // The slot is lent only to an exporter that asks the runner's own port (module docs).
     let lend = match (&slot, exporter.as_deref()) {

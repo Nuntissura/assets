@@ -645,7 +645,7 @@ fn failed(command: &str, error: &str, detail: Value) -> CliOutput {
 /// `batch JOB.json` (lane SMB-PS-ACTIONS-1): decode the portable job strictly, run it headless
 /// through `hsk_studio_harness_core::batch::run_batch` and print the receipt set.
 fn execute_batch(parsed: &Parsed, job_path: &Path) -> CliOutput {
-    use hsk_studio_harness_core::batch::{BatchJob, BatchPorts, run_batch};
+    use hsk_studio_harness_core::batch::{BatchJob, BatchPorts};
     let bytes = match std::fs::read(job_path) {
         Ok(b) => b,
         Err(_) => return failed("batch", "job_unreadable", Value::Null),
@@ -682,7 +682,11 @@ fn execute_batch(parsed: &Parsed, job_path: &Path) -> CliOutput {
         {
             ports.exporter = Some(&mut targets);
         }
-        match run_batch(h, &job, ports, &cancel) {
+        #[cfg(feature = "viewer")]
+        let result = hsk_studio_harness_core::batch::run_batch_with_restructure(h, &job, ports, &cancel, Some(crate::view::Viewer::restructure_with_prune));
+        #[cfg(not(feature = "viewer"))]
+        let result = hsk_studio_harness_core::batch::run_batch(h, &job, ports, &cancel);
+        match result {
             Err(refusal) => failed("batch", refusal.code, refusal.detail),
             Ok(report) => {
                 let ran = !report.receipts.is_empty();
